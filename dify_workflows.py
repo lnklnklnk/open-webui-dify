@@ -1,7 +1,7 @@
 """
 title: Dify Workflows
 description: Build and test Dify workflow drafts and Agent v2 configurations with a personal Console session.
-version: 2.0.0
+version: 2.0.1
 required_open_webui_version: 0.14.0
 requirements: httpx
 """
@@ -519,6 +519,9 @@ class Console:
         graph = copy.deepcopy(graph)
         _restore_graph(graph, draft["graph"], self.sessions.secrets)
         _complete_graph(graph)
+        # Dify can project a previous inline job over the pending graph on GET.
+        # Keep the caller's tasks independent of all intermediate readbacks.
+        tasks = {n["id"]: n["data"]["agent_task"] for n in graph["nodes"] if _v2(n["data"])}
         copies = {}
         for node in graph["nodes"]:
             data = node["data"]
@@ -532,7 +535,7 @@ class Console:
         current = await self._save(app_id, draft, graph)
         try:
             for node_id, soul in copies.items():
-                current = await self._inline(app_id, current, node_id, soul)
+                current = await self._inline(app_id, current, node_id, soul, tasks[node_id])
             graph = copy.deepcopy(current["graph"])
             needs_url = False
             for node in graph["nodes"]:
@@ -544,6 +547,14 @@ class Console:
                         needs_url = True
             if needs_url:
                 current = await self._save(app_id, current, graph)
+            for node_id, task in tasks.items():
+                if _find(current["graph"], node_id)["data"].get("agent_task") != task:
+                    return {
+                        "saved": True,
+                        "complete": False,
+                        "app_id": app_id,
+                        "warning": f"Agent task mismatch on {node_id}. Read get_workflow before running.",
+                    }
         except (Problem, httpx.HTTPError, KeyError, ValueError, TypeError):
             return {
                 "saved": True,
@@ -553,10 +564,8 @@ class Console:
             }
         return {"saved": True, "complete": True, "app_id": app_id, "draft_hash": current["hash"]}
 
-    async def _inline(self, app_id, draft, node_id, soul):
+    async def _inline(self, app_id, draft, node_id, soul, task):
         # Match the editor's node_job_only operation. This never publishes a roster agent.
-        node = _find(draft["graph"], node_id)
-        task = node["data"]["agent_task"]
         refs = [s.split(".") for s in dict.fromkeys(re.findall(r"\{\{#([\w-]+(?:\.[\w-]+)+)#\}\}", task))]
         job = {
             "workflow_prompt": task,
@@ -589,8 +598,8 @@ class Console:
             return current
         if draft["hash"] != current["hash"]:
             raise Problem(_RELOAD)
-        node["data"]["agent_binding"] = _pick(binding, "binding_type", "agent_id", "current_snapshot_id")
-        saved = await self._save(app_id, draft, draft["graph"])
+        actual["data"]["agent_binding"] = _pick(binding, "binding_type", "agent_id", "current_snapshot_id")
+        saved = await self._save(app_id, current, current["graph"])
         if not _same_binding(_find(saved["graph"], node_id)["data"]["agent_binding"], binding):
             raise Problem("Inline snapshot verification failed.")
         return saved

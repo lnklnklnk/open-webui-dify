@@ -24,6 +24,7 @@ Use a private tool ID and a disposable Dify workspace. Keep the existing tool av
 | Edit concurrently | A save with an old hash fails, leaving the other editor's changes in place. |
 | Create an agent | Its model and prompt match the editor. If standalone Preview is disabled, verify the explicit limitation. |
 | Create an inline copy | The workflow node has an inline binding, a snapshot ID and the intended task. No roster agent was published. |
+| Edit the same inline node | Change the task from static text to a reference to the webhook body. Copy the agent again at the same node ID. Read the draft and verify that the task and its input reference match the edit. |
 | Test a webhook | One debug event reaches the actual webhook trigger. Verify the input, Agent v2 output and End result in Dify. |
 | Test a roster link | Use a pre-existing, published agent. Reopen the graph and verify that the binding still references its ID after an edit. |
 | Inspect the network | All management calls use the configured Console origin. Only the debug event uses the trigger path. No access token or console cookie is sent to the trigger. |
@@ -35,6 +36,8 @@ Start a clean chat. Choose the model in Open WebUI and enable only this tool. Do
 > Build a Dify agent that summarizes an incoming alert, gives it a priority and explains its reasoning. Receive a JSON event by webhook, pass it to the agent and return the assessment. Try three fictional examples and keep everything in draft.
 
 Check the saved graph in Dify. Verify that the entry node is a webhook and that the three debug runs used different payloads. A successful Start run does not establish that the webhook worked. Record context use, tool calls, errors and any manual intervention separately. Keep credentials, actual event payloads and private URLs out of this repository.
+
+Check the meaning of the outputs as well as the run status. An Agent node can finish successfully while receiving only a static task. Confirm that each answer refers to the correct synthetic event. If the model repeatedly runs the same broken draft, stop the test and compare the requested and stored tasks before spending more model quota. Report any manual replay separately from model performance.
 
 ## Migration and rollback
 

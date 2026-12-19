@@ -198,6 +198,62 @@ class ConsoleTests(Case):
             self.assertNotIn("authorization", r.headers)
             self.assertNotEqual(r.method, "DELETE")
 
+    async def test_copy_edit_keeps_requested_task_when_dify_projects_old_job(self):
+        # A second inline copy at the same node is a two-stage edit. After the
+        # graph POST, Dify projects the prior job until the composer PUT commits.
+        original = self.extra
+        previous = "Describe the event."
+        requested = "Review {{#entry._webhook_raw.body#}}"
+        binding = {"binding_type": "inline_agent", "agent_id": INLINE, "current_snapshot_id": SNAPSHOT}
+        prior = (await self.call("get_agent_node", AGENT, previous))["data"]
+        prior.pop("copy_from_agent_id")
+        prior["agent_binding"] = binding
+        self.draft = {"graph": graph(prior, webhook=True), "features": {}, "hash": "old"}
+        new_node = (await self.call("get_agent_node", AGENT, requested))["data"]
+        jobs = []
+
+        def overlay(request):
+            if request.url.path == DRAFT and request.method == "GET":
+                view = copy.deepcopy(self.draft)
+                data = view["graph"]["nodes"][1]["data"]
+                data.update(
+                    agent_binding=binding, agent_task=jobs[-1]["workflow_prompt"] if jobs else previous
+                )
+                return ok(view)
+            if request.url.path == DRAFT + "/nodes/analyst/agent-composer":
+                jobs.append(json.loads(request.content)["node_job"])
+                return ok({"binding": binding})
+            return original(request)
+
+        with patch.object(self, "extra", side_effect=overlay):
+            result = await self.call("update_workflow", APP, graph(new_node, webhook=True), "old")
+            fresh = await self.call("get_workflow", APP)
+        self.assertTrue(result["complete"], result)
+        self.assertEqual(jobs[0]["workflow_prompt"], requested)
+        self.assertEqual(
+            jobs[0]["previous_node_output_refs"][0]["selector"], ["entry", "_webhook_raw", "body"]
+        )
+        self.assertEqual(fresh["graph"]["nodes"][1]["data"]["agent_task"], requested)
+
+    async def test_final_readback_cannot_report_success_for_stale_task(self):
+        node = (await self.call("get_agent_node", AGENT, "Review {{#entry._webhook_raw#}}"))["data"]
+        original = self.extra
+
+        def stale(request):
+            answer = original(request)
+            if request.url.path == DRAFT and request.method == "GET" and self.draft:
+                view = answer.json()
+                if view["graph"]["nodes"][0]["data"].get("webhook_url"):
+                    view["graph"]["nodes"][1]["data"]["agent_task"] = "Out of date"
+                    return ok(view)
+            return answer
+
+        with patch.object(self, "extra", side_effect=stale):
+            result = await self.call("update_workflow", APP, graph(node, webhook=True), "new")
+        self.assertTrue(result["saved"])
+        self.assertFalse(result["complete"])
+        self.assertIn("analyst", result["warning"])
+
     async def test_saved_settings_survive_graph_edits(self):
         await self.call("update_workflow", APP, graph(), "new")
         self.draft.update(
