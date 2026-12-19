@@ -110,3 +110,25 @@ class MockSocTests(Case):
         self.assertEqual(logs["nodes"][0]["output_fields"], ["_webhook_raw.body", "alert"])
         self.assertEqual(logs["nodes"][1]["tool_activity"], [{"name": "get_host", "status": "succeeded"}])
         self.assertNotIn("hidden", json.dumps(logs))
+
+    def test_persisted_agent_logs_report_actual_calls_without_exposing_arguments(self):
+        row = d._trace_node({
+            "node_type": "agent",
+            "execution_metadata": {"agent_log": {
+                "agent_tools": {"dify_tool_names": ["host", "archive"]},
+                "agent_backend": {"session_snapshot": "hidden"},
+                "action_logs": [
+                    {"status": "succeeded", "data": {
+                        "tool_name": "host", "tool_input": "hidden", "tool_output": "hidden",
+                    }},
+                    {"status": "failed", "data": {"tool_name": "shell_run", "tool_output": "hidden"}},
+                    {"status": "succeeded", "data": {"content": "hidden"}},
+                ],
+            }},
+        })
+        self.assertEqual(row["tool_activity"], [
+            {"name": "host", "status": "succeeded"},
+            {"name": "shell_run", "status": "failed"},
+        ])
+        self.assertNotIn("hidden", json.dumps(row))
+        self.assertNotIn("archive", json.dumps(row))

@@ -1,7 +1,7 @@
 """
 title: Dify Workflows
 description: Build and test Dify workflow drafts and Agent v2 configurations with a personal Console session.
-version: 2.2.0
+version: 2.2.1
 required_open_webui_version: 0.14.0
 requirements: httpx
 """
@@ -514,6 +514,10 @@ def _trace_node(step):
     meta = step.get("execution_metadata")
     if row.get("node_type") == "agent" and isinstance(meta, dict):
         logs = meta.get("agent_log")
+        if isinstance(logs, dict):
+            # Stored Agent v2 runs wrap the executed calls alongside the roster.
+            # The roster alone is not evidence that a tool ran.
+            logs = logs.get("action_logs")
         if isinstance(logs, list):
             calls = []
             for entry in logs:
