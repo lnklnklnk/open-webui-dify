@@ -50,6 +50,19 @@ With those settings, a user can ask the model to create two tools from `https://
 
 Custom API providers are workspace resources and are created immediately. Keeping the agent and workflow in draft does not hide a provider from other authorized workspace members. Creating a provider does not execute its operation.
 
+## Optional Mock SOC test events
+
+For a training server that exposes Mock SOC, set `--mock-soc-origin` to an origin already configured through `--allow-get`. The generator is disabled by default.
+
+```sh
+python3 configure.py --url https://dify.example.org --workspace 00000000-0000-4000-8000-000000000001 \
+  --allow-get 'https://training.example.org/api/cmdb/hosts/{hostname}' \
+  --allow-get 'https://training.example.org/api/evidence/{evidence_id}' \
+  --mock-soc-origin https://training.example.org
+```
+
+Ask the model to generate one single-file event and one mass-change event, test the draft with each, and inspect both runs. The model calls `generate_mock_alert` to obtain a new event, passes that event to `run_workflow` and reads `get_run_logs` with the run ID. The simulator stores a synthetic archive for a mass-change event. The workflow remains unpublished.
+
 ## Capabilities
 
 | Purpose | Tool methods |
@@ -58,6 +71,7 @@ Custom API providers are workspace resources and are created immediately. Keepin
 | Attach tools to an agent | `add_agent_tools` |
 | Discover models | `list_models` |
 | Manage workflow drafts | `list_workflows`, `create_workflow`, `get_workflow`, `validate_workflow`, `update_workflow` |
+| Generate training data when configured | `generate_mock_alert` |
 | Test and inspect drafts | `run_workflow`, `get_run_logs` |
 | Manage standalone agents | `list_agents`, `create_agent`, `get_agent`, `validate_agent`, `update_agent`, `run_agent` |
 | Integrate Agent v2 nodes | `get_agent_node`, `bind_agent` |

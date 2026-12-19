@@ -49,6 +49,12 @@ Use an isolated workspace with two approved read-only API operations and synthet
 4. Save an inline agent node. Read the workflow node composer and compare its enabled provider IDs and tool names with the original agent.
 5. For a build-only request, verify the saved graph, draft status and empty run history. Do not send a webhook or trigger a preview.
 
+## Mock SOC acceptance check
+
+Verify that a default build has no generator. With the optional origin configured, generate both scenarios. Confirm that the event IDs match local delivery receipts and that no Dify run starts until the workflow tool is called. Check that the generated archive belongs to the event with mass file changes.
+
+During an authorized test, compare the received webhook body with the event. Confirm that the known host is identified correctly, that evidence is requested only when an ID exists, and that both run IDs have node logs. Check for tool names and statuses without copying raw bodies or headers into the chat.
+
 ## Migration and rollback
 
 Use distinct tool IDs for versions 1 and 2. A previous token or short session cannot be imported. Sign in once per user. Do not remove previous credentials automatically.

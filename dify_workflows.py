@@ -1,7 +1,7 @@
 """
 title: Dify Workflows
 description: Build and test Dify workflow drafts and Agent v2 configurations with a personal Console session.
-version: 2.1.0
+version: 2.2.0
 required_open_webui_version: 0.14.0
 requirements: httpx
 """
@@ -498,6 +498,35 @@ def _tool_keys(soul):
     )
 
 
+def _trace_node(step):
+    """Report observed field names and tool activity, without raw request or model data."""
+    row = _pick(step, "node_id", "node_type", "title", "status", "error", "elapsed_time")
+    outputs = step.get("outputs")
+    if row.get("node_type") == "trigger-webhook" and isinstance(outputs, dict):
+        fields = []
+        for name, value in outputs.items():
+            if name == "_webhook_raw" and isinstance(value, dict):
+                if "body" in value:
+                    fields.append(name + ".body")
+            elif re.fullmatch(r"[a-zA-Z_][\w-]{0,63}", name) and not _SENSITIVE.search(name):
+                fields.append(name)
+        row["output_fields"] = fields[:24]
+    meta = step.get("execution_metadata")
+    if row.get("node_type") == "agent" and isinstance(meta, dict):
+        logs = meta.get("agent_log")
+        if isinstance(logs, list):
+            calls = []
+            for entry in logs:
+                data = entry.get("data") if isinstance(entry, dict) else None
+                if not isinstance(data, dict) or not data.get("tool_name"):
+                    continue
+                calls.append({"name": str(data["tool_name"])[:128], "status": str(entry.get("status") or "unknown")[:32]})
+            row["tool_activity"] = calls[:20]
+            if len(calls) > 20:
+                row["tool_activity_truncated"] = True
+    return row
+
+
 class Console:
     """One HTTP client per invocation. Routes are fixed by the tool."""
 
@@ -542,6 +571,45 @@ class Console:
                     return await _events(response, agent)
                 await response.aread()
                 return response.json()
+
+    async def generate_mock_alert(self, scenario_id, alert_type):
+        origin = _SITE.get("mock_soc_origin")
+        if not origin or origin not in _api_sources(_SITE.get("api_endpoints", [])):
+            raise Problem("Mock SOC is not configured for this installation.")
+        if scenario_id not in ("WS-01", "DC-01") or alert_type not in ("file_integrity", "file_activity"):
+            raise Problem("Choose WS-01 or DC-01 and file_integrity or file_activity.")
+        # Local delivery forces the simulator's own demo receiver, even when it
+        # has a default webhook. Dify's debug listener is a separate operation.
+        payload = {"scenario_id": scenario_id, "alert_type": alert_type, "target": "local"}
+        try:
+            async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=12) as sender:
+                async with sender.stream("POST", origin + "/api/events/send", json=payload) as reply:
+                    if reply.status_code != 200:
+                        raise Problem(f"Mock SOC returned HTTP {reply.status_code}. No Dify run was requested.")
+                    body = bytearray()
+                    async for chunk in reply.aiter_bytes(16384):
+                        body.extend(chunk)
+                        if len(body) > 65536:
+                            raise Problem("Mock SOC response exceeds 64 KiB.")
+            event = json.loads(body)
+            alert, delivery = event["alert"], event["delivery"]
+            if (
+                delivery.get("target") != "local" or delivery.get("status_code") != 200
+                or str(UUID(alert["id"])) != delivery.get("received_id")
+                or alert["agent"]["name"] != scenario_id
+                or not isinstance(alert["data"], dict)
+            ):
+                raise ValueError
+            if alert_type == "file_activity":
+                UUID(alert["data"]["evidence_id"])
+            elif "syscheck" not in alert:
+                raise ValueError
+        except httpx.HTTPError:
+            raise Problem("Mock SOC could not confirm delivery. No automatic retry was made.") from None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Problem("Mock SOC returned an invalid event or delivery receipt.") from None
+        # Do not expose the reference answer, delivery metadata or other envelope fields.
+        return _pick(alert, "id", "timestamp", "rule", "agent", "data", "syscheck")
 
     async def read_api_docs(self, url):
         origin, operations = await _api_document(url)
@@ -922,10 +990,7 @@ class Console:
                 ]
             }
         data = await self.request("GET", path + "/" + _uuid(run_id) + "/node-executions")
-        rows = [
-            _pick(row, "node_id", "node_type", "title", "status", "error", "elapsed_time")
-            for row in data["data"]
-        ]
+        rows = [_trace_node(row) for row in data["data"]]
         return {
             "run_id": run_id,
             "steps": len(rows),
@@ -1367,6 +1432,17 @@ class Tools:
             result = {"error": "Unexpected configuration, graph or Dify response. " + _UNKNOWN}
         return json.dumps(_safe(result, sessions.secrets if sessions else ()), ensure_ascii=False)
 
+    if _SITE.get("mock_soc_origin"):
+        async def generate_mock_alert(
+            self, scenario_id: str, alert_type: str, __user__: dict = None, __id__: str = ""
+        ) -> str:
+            """Generate a fresh Mock SOC test event for WS-01 or DC-01. Use file_integrity for a single
+            file change or file_activity for mass changes with evidence. Returns the alert for run_workflow
+            inputs. The simulator delivers locally and does not start a workflow."""
+            return await self._invoke(
+                __user__, __id__, Console.generate_mock_alert, scenario_id, alert_type
+            )
+
     async def read_api_docs(self, docs_url: str, __user__: dict = None, __id__: str = "") -> str:
         """Read approved GET operations and parameters from an API's Swagger /docs or /openapi.json URL."""
         return await self._invoke(__user__, __id__, Console.read_api_docs, docs_url)
@@ -1431,7 +1507,7 @@ class Tools:
     async def get_run_logs(
         self, app_id: str, run_id: str = "", __user__: dict = None, __id__: str = ""
     ) -> str:
-        """Read the five latest debug runs or the node statuses and errors of one run."""
+        """List five recent debug runs or inspect a run by ID for node errors, webhook output fields and agent tool activity."""
         return await self._invoke(__user__, __id__, Console.get_run_logs, run_id, app_id=app_id)
 
     async def list_agents(

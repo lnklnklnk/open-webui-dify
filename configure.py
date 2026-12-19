@@ -11,7 +11,7 @@ from uuid import UUID
 ROOT = Path(__file__).resolve().parent
 
 
-def render(url, workspace, ca="", api_endpoints=()):
+def render(url, workspace, ca="", api_endpoints=(), mock_soc_origin=""):
     url = url.strip().rstrip("/")
     parts = urlsplit(url)
     if (
@@ -37,6 +37,13 @@ def render(url, workspace, ca="", api_endpoints=()):
                     or not parts.hostname or parts.username is not None):
                 raise ValueError("Invalid allowed GET endpoint template.")
         site["api_endpoints"] = sorted(set(api_endpoints))
+    if mock_soc_origin:
+        origin = mock_soc_origin.rstrip("/")
+        if not re.fullmatch(r"https?://[a-zA-Z0-9._:-]+", origin) or not any(
+            endpoint.startswith(origin + "/") for endpoint in site.get("api_endpoints", ())
+        ):
+            raise ValueError("The Mock SOC origin must match a configured API origin.")
+        site["mock_soc_origin"] = origin
     source = (ROOT / "dify_workflows.py").read_text(encoding="utf-8")
     marker = "\n_SITE = {}\n"
     if source.count(marker) != 1:
@@ -50,9 +57,13 @@ def main():
     parser.add_argument("--workspace", required=True, help="Dify workspace UUID")
     parser.add_argument("--ca", type=Path, help="Optional public CA certificate bundle in PEM format")
     parser.add_argument("--allow-get", action="append", default=[], help="Allowed OpenAPI GET endpoint template (repeatable)")
+    parser.add_argument("--mock-soc-origin", default="", help="Optional trusted Mock SOC simulator origin")
     args = parser.parse_args()
     try:
-        source = render(args.url, args.workspace, args.ca.read_text(encoding="utf-8") if args.ca else "", args.allow_get)
+        source = render(
+            args.url, args.workspace, args.ca.read_text(encoding="utf-8") if args.ca else "",
+            args.allow_get, args.mock_soc_origin,
+        )
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     target = ROOT / "build" / "dify_workflows.py"

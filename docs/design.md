@@ -2,7 +2,7 @@
 
 ## Connection boundary
 
-Only the administrator configures the destination origin, trusted CA and workspace UUID. The settings form has no destination field. The model sees twenty business operations. It receives no login, refresh, arbitrary request, publication or deletion operation.
+Only the administrator configures the destination origin, trusted CA and workspace UUID. The settings form has no destination field. The model sees twenty standard operations and, when explicitly enabled, one training event generator. It receives no login, refresh, arbitrary request, publication or deletion operation.
 
 Open WebUI [constructs UserValves before storing them](https://github.com/open-webui/open-webui/blob/v0.14.0/backend/open_webui/routers/tools.py#L1151-L1168). The synchronous validation step exchanges the email and password through Dify's HTTPS login route and checks the active workspace. It uses bounded HTTP timeouts. Avoid slow or unreachable login servers, since a synchronous validator may temporarily delay the WebUI worker. The password and email fields are excluded from serialization. Base64 is the login payload format. TLS provides transport security.
 
@@ -51,3 +51,10 @@ The supported trigger is a single `trigger-webhook` with a JSON POST body. The t
 4. Poll for the result, then read the event stream. A missing terminal event yields an unknown outcome. Check run history. Do not share the debug listener with another tester during a run.
 
 The debug endpoint is an event delivery route outside the Console API. All management and session requests use the Console API. No published webhook or personal access token is required.
+
+
+## Training events and run traces
+
+The optional Mock SOC integration allows one fixed POST to `/api/events/send` on an administrator-configured API origin. The model can select `WS-01` or `DC-01` and `file_integrity` or `file_activity`. The tool forces local delivery, uses a separate client without Dify cookies, disables redirects, limits response size and checks the delivery receipt. Only the event is returned. The reference result stays outside the model conversation. A local receipt confirms generation only. The draft must be invoked separately.
+
+For a specific run, `get_run_logs` projects observed webhook output field names and the first twenty named tool activity entries per agent, including their recorded statuses. It omits HTTP headers, raw webhook bodies, tool arguments, tool results and model streams. An absent tool log is inconclusive. A successful tool call can still contain an application-level error. Compare the workflow result with the test case.
