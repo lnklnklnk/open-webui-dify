@@ -54,7 +54,7 @@ class SessionTests(Case):
         methods = [
             (n, f) for n, f in inspect.getmembers(self.client, inspect.ismethod) if not n.startswith("_")
         ]
-        self.assertEqual(len(methods), 16)
+        self.assertEqual(len(methods), 20)
         for name, method in methods:
             self.assertTrue(inspect.iscoroutinefunction(method))
             self.assertTrue(method.__doc__)

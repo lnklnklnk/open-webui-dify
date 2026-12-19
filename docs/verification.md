@@ -39,6 +39,16 @@ Check the saved graph in Dify. Verify that the entry node is a webhook and that 
 
 Check the meaning of the outputs as well as the run status. An Agent node can finish successfully while receiving only a static task. Confirm that each answer refers to the correct synthetic event. If the model repeatedly runs the same broken draft, stop the test and compare the requested and stored tasks before spending more model quota. Report any manual replay separately from model performance.
 
+## Swagger acceptance check
+
+Use an isolated workspace with two approved read-only API operations and synthetic data.
+
+1. Read the API documentation from Open WebUI. Confirm that unapproved paths, authentication settings and write operations are absent.
+2. Create two API providers. Check their server addresses, methods and path parameters in Dify. A successful registration does not establish runtime connectivity.
+3. Attach both refs to one agent draft. Repeat the request and verify that the count stays at two.
+4. Save an inline agent node. Read the workflow node composer and compare its enabled provider IDs and tool names with the original agent.
+5. For a build-only request, verify the saved graph, draft status and empty run history. Do not send a webhook or trigger a preview.
+
 ## Migration and rollback
 
 Use distinct tool IDs for versions 1 and 2. A previous token or short session cannot be imported. Sign in once per user. Do not remove previous credentials automatically.

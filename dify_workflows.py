@@ -1,7 +1,7 @@
 """
 title: Dify Workflows
 description: Build and test Dify workflow drafts and Agent v2 configurations with a personal Console session.
-version: 2.0.1
+version: 2.1.0
 required_open_webui_version: 0.14.0
 requirements: httpx
 """
@@ -36,7 +36,7 @@ _UNKNOWN = "The request may have completed. Check the draft or run history befor
 _REDACTED = "[redacted]"
 _COOKIE_KEYS = ("access_token", "refresh_token", "csrf_token")
 _SENSITIVE = re.compile(
-    r"(^|[_-])(password|passwd|secret|api[_-]?key|authorization|access[_-]?token|refresh[_-]?token|csrf[_-]?token|cookie|webhook_url|webhook_debug_url)$",
+    r"(^|[_-])(password|passwd|secret|token|api[_-]?key|authorization|access[_-]?token|refresh[_-]?token|csrf[_-]?token|cookie|webhook_url|webhook_debug_url)$",
     re.I,
 )
 _CREDENTIAL = re.compile(
@@ -358,6 +358,146 @@ async def _events(response, agent=False):
     return {**result, "status": "unknown", "error": "Stream ended early. Check history before retrying."}
 
 
+def _api_sources(endpoints):
+    """Only operator-pinned GET routes may be turned into tools."""
+    sources = {}
+    if not isinstance(endpoints, (tuple, list)):
+        raise ValueError("Expected a list of allowed GET endpoints.")
+    for endpoint in endpoints:
+        parts = urlsplit(endpoint)
+        if (
+            parts.scheme not in ("https", "http")
+            or not parts.hostname
+            or parts.username is not None
+            or not re.fullmatch(r"[a-zA-Z0-9._:-]+", parts.netloc)
+            or not re.fullmatch(r"(?:/(?:[A-Za-z0-9_-][.A-Za-z0-9_-]*|\{[A-Za-z0-9_]+\}))+", parts.path)
+            or endpoint != f"{parts.scheme}://{parts.netloc}{parts.path}"
+        ):
+            raise ValueError("Expected an absolute HTTP(S) GET endpoint template without credentials or queries.")
+        origin = f"{parts.scheme}://{parts.netloc}"
+        sources.setdefault(origin, set()).add(parts.path)
+    return sources
+
+
+def _api_origin(url):
+    url = _text(url, "documentation URL", 2048).split("#", 1)[0].rstrip("/")
+    for origin in _api_sources(_SITE.get("api_endpoints", [])):
+        if url in (origin, origin + "/docs", origin + "/openapi.json"):
+            return origin
+    raise Problem("Use an administrator-approved API documentation URL.")
+
+
+def _operation(doc, path):
+    route = doc["paths"].get(path) or {}
+    op = route.get("get")
+    if not isinstance(op, dict) or op.get("security", doc.get("security")) or op.get("requestBody"):
+        return None
+    name = op.get("operationId", "")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,127}", name):
+        return None
+    params = {}
+    for p in (route.get("parameters") or []) + (op.get("parameters") or []):
+        kind, field = p.get("in"), p.get("name", "")
+        if kind not in ("path", "query") or not re.fullmatch(r"[A-Za-z_][\w-]{0,63}", field):
+            return None
+        prop = p.get("schema", {})
+        if prop.get("type") not in ("string", "integer", "number", "boolean") or _SENSITIVE.search(field):
+            return None
+        if any(isinstance(v, (list, dict)) for k, v in prop.items() if k != "enum"):
+            return None
+        if "enum" in prop and (not isinstance(prop["enum"], list) or
+                               any(isinstance(v, (dict, list)) for v in prop["enum"])):
+            return None
+        params[field] = {
+            "in": kind,
+            "name": field,
+            "required": kind == "path" or bool(p.get("required")),
+            "schema": _pick(prop, "type", "format", "enum", "minimum", "maximum", "maxLength", "minLength"),
+        }
+        if p.get("description"):
+            params[field]["description"] = _text(p["description"], "parameter description", 512)
+    if {s for s in params if params[s]["in"] == "path"} != set(re.findall(r"\{(\w+)\}", path)):
+        return None
+    response = op.get("responses", {}).get("200", {}).get("content", {}).get("application/json", {})
+    schema = response.get("schema") or {}
+    ref = re.fullmatch(r"#/components/schemas/([a-zA-Z0-9._-]+)", schema.get("$ref", ""))
+    if ref:
+        schema = doc.get("components", {}).get("schemas", {}).get(ref[1], {})
+    fields = {}
+    for key, prop in (schema.get("properties") or {}).items():
+        if (
+            re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]{0,63}", key) and not _SENSITIVE.search(key)
+            and prop.get("type") in ("boolean", "string", "number", "integer")
+        ):
+            fields[key] = {"type": prop["type"]}
+    success = {"description": "Successful response"}
+    if fields:
+        success["content"] = {"application/json": {"schema": {"type": "object", "properties": fields}}}
+    summary = _text(op.get("summary") or name, "operation summary", 180)
+    return {
+        "operationId": name,
+        "summary": summary,
+        "description": _text(op.get("description") or summary, "operation description", 2048),
+        "parameters": list(params.values()),
+        "responses": {"200": success},
+    }
+
+
+async def _api_document(url):
+    origin = _api_origin(url)
+    # Never use the Dify client or its session cookies for a documentation request.
+    async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=8) as client:
+        try:
+            async with client.stream("GET", origin + "/openapi.json", headers={"Accept": "application/json"}) as r:
+                if r.status_code != 200:
+                    raise Problem(f"OpenAPI document returned HTTP {r.status_code}. Redirects are disabled.")
+                buf = bytearray()
+                async for chunk in r.aiter_bytes(65536):
+                    buf.extend(chunk)
+                    if len(buf) > 1_000_000:
+                        raise Problem("OpenAPI document exceeds 1 MB.")
+            doc = json.loads(buf)
+            if not str(doc.get("openapi", "")).startswith("3.") or not isinstance(doc.get("paths"), dict):
+                raise Problem("Expected an OpenAPI 3 JSON document.")
+            operations = {}
+            for path in sorted(_api_sources(_SITE["api_endpoints"])[origin]):
+                op = _operation(doc, path)
+                if op:
+                    key = op["operationId"]
+                    if key in operations:
+                        raise Problem("Duplicate operation IDs in the API document.")
+                    operations[key] = (path, op)
+        except httpx.HTTPError:
+            raise Problem("Cannot read the approved OpenAPI document from Open WebUI.") from None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Problem("Invalid OpenAPI document or unsupported parameters.") from None
+    return origin, operations
+
+
+def _tool_entry(provider, tool):
+    return {
+        "provider_id": _uuid(provider["id"]),
+        "provider": provider["name"],
+        "tool_name": tool["name"],
+        "ref": _uuid(provider["id"]) + ":" + tool["name"],
+    }
+
+
+def _api_bindings(soul):
+    return [
+        _pick(t, "provider_id", "provider", "tool_name", "enabled")
+        for t in ((soul.get("tools") or {}).get("dify_tools") or [])
+        if t.get("provider_type") == "api"
+    ]
+
+
+def _tool_keys(soul):
+    return sorted(
+        (str(t.get("provider_id")), str(t.get("tool_name")), bool(t.get("enabled")))
+        for t in _api_bindings(soul)
+    )
+
+
 class Console:
     """One HTTP client per invocation. Routes are fixed by the tool."""
 
@@ -402,6 +542,101 @@ class Console:
                     return await _events(response, agent)
                 await response.aread()
                 return response.json()
+
+    async def read_api_docs(self, url):
+        origin, operations = await _api_document(url)
+        return {
+            "origin": origin,
+            "operations": [
+                {"method": "GET", "path": path, "operation_id": key,
+                 "summary": op["summary"], "description": op["description"], "parameters": op["parameters"],
+                 "response_fields": list(op["responses"]["200"].get("content", {}).get(
+                     "application/json", {}).get("schema", {}).get("properties", {}))}
+                for key, (path, op) in operations.items()
+            ],
+        }
+
+    async def _catalog(self):
+        providers = await self.request("GET", "workspaces/current/tools/api")
+        return [p for p in providers if p.get("type") == "api"]
+
+    async def list_api_tools(self):
+        return {"tools": [_tool_entry(p, t) for p in await self._catalog() for t in p["tools"]]}
+
+    async def create_api_tool(self, url, operation_id, provider_name, tool_name):
+        provider = _text(provider_name, "provider name", 64)
+        origin, operations = await _api_document(url)
+        if operation_id not in operations:
+            raise Problem("Select an exact operation_id from read_api_docs.")
+        path, op = operations[operation_id]
+        tool_name = _text(tool_name or operation_id, "tool name", 64)
+        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,63}", tool_name):
+            raise Problem("Choose a short tool_name with letters, digits and underscores.")
+        if any(p["name"].casefold() == provider.casefold() for p in await self._catalog()):
+            raise Problem("This provider already exists. Read list_api_tools or choose a new provider name.")
+        # Build one operation from scratch. Never forward servers, refs or authentication from the document.
+        schema = json.dumps({
+            "openapi": "3.0.3",
+            "info": {"title": provider, "version": "1.0.0", "description": op["summary"]},
+            "servers": [{"url": origin}],
+            "paths": {path: {"get": {**op, "operationId": tool_name}}},
+        }, ensure_ascii=False)
+        root = "workspaces/current/tool-provider/api/"
+        parsed = await self.request("POST", root + "schema", body={"schema": schema})
+        methods = parsed.get("parameters_schema") or []
+        if (
+            parsed.get("schema_type") != "openapi" or len(methods) != 1
+            or methods[0].get("operation_id") != tool_name or methods[0].get("method", "").lower() != "get"
+        ):
+            raise Problem("Dify did not recognize the selected GET operation.")
+        payload = {
+            "schema": schema, "schema_type": "openapi", "provider": provider,
+            "icon": {"background": "#EAF2FC", "content": "\U0001F4C1"},
+            "credentials": {"auth_type": "none"},
+        }
+        await self.request("POST", root + "add", body=payload)
+        matches = [p for p in await self._catalog() if p["name"] == provider]
+        if len(matches) != 1 or [t["name"] for t in matches[0]["tools"]] != [tool_name]:
+            raise Problem("Could not verify the new provider. Check list_api_tools before retrying.")
+        return {"created": True, **_tool_entry(matches[0], matches[0]["tools"][0])}
+
+    async def add_agent_tools(self, agent_id, draft_hash, tools):
+        if not isinstance(tools, list) or not 1 <= len(tools) <= 20 or not all(isinstance(t, str) for t in tools):
+            raise Problem("Pass a list of tool refs from list_api_tools or create_api_tool.")
+        current = await self._state(agent_id)
+        if _agent_hash(current) != draft_hash:
+            raise Problem(_RELOAD)
+        catalog = (await self.list_api_tools())["tools"]
+        body = _payload(current, "", "", "")
+        soul = body["agent_soul"]
+        if not soul.get("tools"):
+            soul["tools"] = {}
+        attached = soul["tools"].setdefault("dify_tools", [])
+        changed = False
+        for ref in dict.fromkeys(tools):
+            matches = [t for t in catalog if ref in (t["ref"], t["tool_name"])]
+            if len(matches) != 1:
+                raise Problem("Unknown or ambiguous API tool. Use its exact ref from list_api_tools.")
+            item = matches[0]
+            key = item["provider_id"], item["tool_name"]
+            if (*key, True) in _tool_keys(soul):
+                continue
+            if any((t.get("name") or t.get("tool_name")) == key[1] for t in attached):
+                raise Problem("A tool with this name is already configured. Keep unique tool names.")
+            config = await self.request(
+                "GET", "workspaces/current/tool-provider/api/get", query={"provider": item["provider"]}
+            )
+            if config.get("credentials", {}).get("auth_type") != "none":
+                raise Problem("Only API tools without stored credentials can be attached.")
+            attached.append({
+                **_pick(item, "provider_id", "provider", "tool_name"),
+                "provider_type": "api", "credential_type": "unauthorized",
+                "enabled": True, "runtime_parameters": {},
+            })
+            changed = True
+        if not changed:
+            return {"saved": True, **_info(current)}
+        return await self._save_agent(agent_id, draft_hash, body)
 
     async def list_models(self, query, page):
         data = await self.request("GET", "workspaces/current/models/model-types/llm")
@@ -583,6 +818,8 @@ class Console:
         }
         path = f"apps/{_uuid(app_id)}/workflows/draft/nodes/{_node_id(node_id)}/agent-composer"
         result = await self.request("PUT", path, body=body)
+        if _tool_keys(soul) and _tool_keys(result.get("agent_soul") or {}) != _tool_keys(soul):
+            raise Problem("Could not verify the inline API tools.")
         binding = result["binding"]
         if (
             binding.get("binding_type") != "inline_agent"
@@ -748,6 +985,9 @@ class Console:
         if _agent_hash(current) != draft_hash:
             raise Problem(_RELOAD)
         body = _payload(current, system_prompt, provider, model)
+        return await self._save_agent(agent_id, draft_hash, body)
+
+    async def _save_agent(self, agent_id, draft_hash, body):
         checked = await self._validate_agent(agent_id, body)
         if not checked["valid"]:
             return {"saved": False, **checked}
@@ -763,6 +1003,7 @@ class Console:
             info["system_prompt"] == soul["prompt"]["system_prompt"]
             and info["model"] == soul["model"]["model"]
             and info["provider"] == soul["model"]["model_provider"]
+            and _tool_keys(data["agent_soul"]) == _tool_keys(soul)
         )
         return {"saved": saved, **info, "warnings": checked["warnings"]}
 
@@ -838,6 +1079,7 @@ def _info(state):
         "provider": model.get("model_provider"),
         "model": model.get("model"),
         "tools_count": sum(len(v or []) for v in (soul.get("tools") or {}).values()),
+        "api_tools": _api_bindings(soul),
         "current_config_published": bool(state.get("active_config_is_published")),
         "draft_hash": _agent_hash(state),
     }
@@ -874,14 +1116,30 @@ def _copy_soul(state):
     if not info["model"] or not info["system_prompt"]:
         raise Problem("Configure the agent model and instructions before copying it.")
     if (
-        info["tools_count"]
-        or any(soul.get(k) for k in ("config_files", "config_skills", "app_variables"))
+        any(soul.get(k) for k in ("config_files", "config_skills", "app_variables"))
         or any(any((soul.get(k) or {}).values()) for k in ("knowledge", "human", "env"))
     ):
         raise Problem(
-            "Only plain model and prompt copies are supported. Link a published agent with bind_agent."
+            "Cannot copy resources other than API tools. Link a published agent with bind_agent."
         )
+    tools = soul.get("tools") or {}
+    copies = []
+    for t in tools.get("dify_tools") or []:
+        if (
+            t.get("provider_type") != "api" or not t.get("tool_name") or not t.get("enabled")
+            or t.get("credential_type") not in ("unauthorized", None)
+            or any(t.get(k) for k in ("credential_id", "credential_ref", "runtime_parameters", "plugin_id"))
+        ):
+            raise Problem("Only enabled API tools without private configuration can be copied.")
+        copies.append({
+            **_pick(t, "provider", "tool_name", "name", "description", "max_calls_per_run"),
+            "provider_type": "api", "provider_id": _uuid(t["provider_id"]),
+            "enabled": True, "credential_type": "unauthorized", "runtime_parameters": {},
+        })
+    if len(copies) != info["tools_count"]:
+        raise Problem("Only API tools are supported for an inline agent copy.")
     return {
+        **({"tools": {"dify_tools": copies}} if copies else {}),
         "prompt": {"system_prompt": info["system_prompt"]},
         "model": _pick(soul["model"], "model", "plugin_id", "model_provider", "model_settings"),
     }
@@ -1109,6 +1367,29 @@ class Tools:
             result = {"error": "Unexpected configuration, graph or Dify response. " + _UNKNOWN}
         return json.dumps(_safe(result, sessions.secrets if sessions else ()), ensure_ascii=False)
 
+    async def read_api_docs(self, docs_url: str, __user__: dict = None, __id__: str = "") -> str:
+        """Read approved GET operations and parameters from an API's Swagger /docs or /openapi.json URL."""
+        return await self._invoke(__user__, __id__, Console.read_api_docs, docs_url)
+
+    async def list_api_tools(self, __user__: dict = None, __id__: str = "") -> str:
+        """List custom OpenAPI tools and their unique refs in the Dify workspace."""
+        return await self._invoke(__user__, __id__, Console.list_api_tools)
+
+    async def create_api_tool(
+        self, docs_url: str, operation_id: str, provider_name: str, tool_name: str = "",
+        __user__: dict = None, __id__: str = ""
+    ) -> str:
+        """Create a workspace Swagger API tool from one GET operation_id in read_api_docs. Use its docs URL,
+        a new provider_name and optionally a short tool_name. Returns a ref for add_agent_tools. Does not run it."""
+        return await self._invoke(__user__, __id__, Console.create_api_tool, docs_url, operation_id, provider_name, tool_name)
+
+    async def add_agent_tools(
+        self, agent_id: str, draft_hash: str, tools: list[str], __user__: dict = None, __id__: str = ""
+    ) -> str:
+        """Attach API tool refs or unique tool names to a standalone agent draft. Preserve existing tools.
+        Attach them before copying the agent into a workflow with get_agent_node."""
+        return await self._invoke(__user__, __id__, Console.add_agent_tools, agent_id, draft_hash, tools)
+
     async def list_models(
         self, query: str = "", page: int = 1, __user__: dict = None, __id__: str = ""
     ) -> str:
@@ -1203,7 +1484,7 @@ class Tools:
         return await self._invoke(__user__, __id__, Console.run_agent, agent_id, query)
 
     async def get_agent_node(self, agent_id: str, task: str, __user__: dict = None, __id__: str = "") -> str:
-        """Prepare data for a new Agent v2 node. Pass it unchanged to update_workflow to copy a simple agent. Output is text."""
+        """Prepare data for a new Agent v2 node. Pass it unchanged to update_workflow to copy its model, instructions and API tools. Output is text."""
         return await self._invoke(__user__, __id__, Console.get_agent_node, agent_id, task)
 
     async def bind_agent(

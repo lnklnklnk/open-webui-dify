@@ -2,7 +2,7 @@
 
 ## Connection boundary
 
-Only the administrator configures the destination origin, trusted CA and workspace UUID. The settings form has no destination field. The model sees sixteen business operations. It receives no login, refresh, arbitrary request, publication or deletion operation.
+Only the administrator configures the destination origin, trusted CA and workspace UUID. The settings form has no destination field. The model sees twenty business operations. It receives no login, refresh, arbitrary request, publication or deletion operation.
 
 Open WebUI [constructs UserValves before storing them](https://github.com/open-webui/open-webui/blob/v0.14.0/backend/open_webui/routers/tools.py#L1151-L1168). The synchronous validation step exchanges the email and password through Dify's HTTPS login route and checks the active workspace. It uses bounded HTTP timeouts. Avoid slow or unreachable login servers, since a synchronous validator may temporarily delay the WebUI worker. The password and email fields are excluded from serialization. Base64 is the login payload format. TLS provides transport security.
 
@@ -29,9 +29,17 @@ The [draft sync endpoint](https://github.com/langgenius/dify/blob/1.21.0/api/con
 
 A standalone agent edit validates the proposed configuration and compares the current configuration fingerprint twice. Dify's agent composer has no atomic compare-and-swap for this write. Avoid concurrent editors on the same roster agent.
 
-`get_agent_node` returns the node data for an inline copy. Saving it stages the graph, writes a workflow-only configuration through the [node composer](https://github.com/langgenius/dify/blob/1.21.0/api/controllers/console/agent/composer.py#L141-L191) and verifies the returned snapshot binding. Only plain model and prompt copies are supported. Use `bind_agent` for an already published roster agent. Inline creation and webhook setup can require multiple calls. A result with `complete: false` means a draft already exists and setup must be inspected before retrying.
+`get_agent_node` returns the node data for an inline copy. Saving it stages the graph, writes a workflow-only configuration through the [node composer](https://github.com/langgenius/dify/blob/1.21.0/api/controllers/console/agent/composer.py#L141-L191) and verifies the returned snapshot binding. The copy includes the model, prompt and enabled API tool bindings with no private configuration. The returned snapshot must have matching provider IDs, tool names and enabled flags. Use `bind_agent` for an already published roster agent. Inline creation and webhook setup can require multiple calls. A result with `complete: false` means a draft already exists and setup must be inspected before retrying.
 
 If the deployment disables standalone Preview, `run_agent` reports that restriction. Use a workflow test when appropriate. The tool never falls back to an agent-building conversation.
+
+## Swagger import and agent tools
+
+The operator selects permitted GET templates at render time. `read_api_docs` accepts a configured origin, its Swagger UI route or the OpenAPI JSON URL. A separate, cookie-free HTTP client fetches the JSON from the configured origin. No redirects, URL credentials, custom headers or arbitrary schema URLs are accepted. Use only trusted sources. The client limits the decoded document to 1 MB.
+
+`create_api_tool` reads that document again and constructs a new one-operation OpenAPI 3.0.3 schema. It keeps simple parameter definitions and top-level scalar response properties. It discards server overrides, examples, remote references and security definitions. Operations requiring authentication, request bodies or unsupported parameters are omitted. Dify parses the selected schema before registration. The tool checks the registered name against the current workspace catalog.
+
+`add_agent_tools` accepts unique tool names or the exact provider ID and tool name joined by a colon in the returned `ref`. It checks the current agent hash and provider authentication, preserves prior entries and validates the whole configuration before saving. Existing workspace API providers are managed by Dify. Review their endpoints and permissions separately from the documentation import allowlist. Inline copies retain references to the workspace providers. Keep providers available for the lifetime of those copies.
 
 ## Webhook test path
 

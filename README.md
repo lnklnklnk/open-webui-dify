@@ -1,6 +1,6 @@
 # Dify Workflows for Open WebUI
 
-Build and test Dify workflow drafts and Agent v2 configurations from an Open WebUI chat. Each person signs in to their own Dify account. The tool uses the Dify Console API, with no personal access token, shared administrator credentials or separate integration service.
+Build Dify workflow drafts, create Swagger API tools and configure Agent v2 from an Open WebUI chat. Each person signs in to their own Dify account. The tool uses the Dify Console API, with no personal access token, shared administrator credentials or separate integration service.
 
 The target versions are **Open WebUI 0.14.0** and **Dify 1.21.0**. The Console API is an internal interface. Run the [staging checks](docs/verification.md) before deploying or changing either version. The offline suite simulates these interfaces.
 
@@ -32,14 +32,30 @@ The tool refreshes an active connection on demand when the access or CSRF cookie
 
 > Create a Dify agent that summarizes a support request and suggests its priority. Build a workflow that receives a JSON webhook, passes the request to the agent and returns its answer. Test it once with a fictional printer issue. Keep everything in draft.
 
-A copy of a simple agent captures its model and prompt. Changes to the original agent do not propagate to the copy. A live link requires an existing published roster agent. The tool has no publish or delete operation.
+An inline agent copy captures its model, instructions and supported API tool bindings. Changes to the original agent do not propagate to the copy. A live link requires an existing published roster agent. The tool has no publish or delete operation.
 
 **Draft execution can make real external calls.** Use synthetic inputs and review existing nodes before testing. Enforcing access between students requires appropriate Dify accounts, roles and workspaces. Personal credentials alone do not isolate apps in a shared workspace.
+
+## Swagger API tools
+
+Add one `--allow-get` per trusted endpoint when rendering the tool. Use addresses reachable by both servers. Open WebUI reads the documentation and Dify calls the API at runtime.
+
+```sh
+python3 configure.py --url https://dify.example.org --workspace 00000000-0000-4000-8000-000000000001 \
+  --allow-get 'https://inventory.example.org/hosts/{hostname}' \
+  --allow-get 'https://inventory.example.org/records/{record_id}'
+```
+
+With those settings, a user can ask the model to create two tools from `https://inventory.example.org/docs`, attach them to a new agent and copy that agent into a draft. The integration retrieves the OpenAPI 3 JSON document at `/openapi.json`. It supports unauthenticated GET operations with simple path or query parameters. If no endpoint is configured, documentation import is disabled. A workspace owner or administrator with tool management permission must create providers.
+
+Custom API providers are workspace resources and are created immediately. Keeping the agent and workflow in draft does not hide a provider from other authorized workspace members. Creating a provider does not execute its operation.
 
 ## Capabilities
 
 | Purpose | Tool methods |
 | --- | --- |
+| Read API documentation and create or list tools | `read_api_docs`, `create_api_tool`, `list_api_tools` |
+| Attach tools to an agent | `add_agent_tools` |
 | Discover models | `list_models` |
 | Manage workflow drafts | `list_workflows`, `create_workflow`, `get_workflow`, `validate_workflow`, `update_workflow` |
 | Test and inspect drafts | `run_workflow`, `get_run_logs` |
