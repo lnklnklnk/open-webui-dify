@@ -33,7 +33,7 @@ Use a private tool ID and a disposable Dify workspace. Keep the existing tool av
 
 Start a clean chat. Choose the model in Open WebUI and enable only this tool. Do not prescribe a Dify model, provide code, include an existing app ID or share credentials in the prompt.
 
-> Build a Dify agent that summarizes an incoming alert, gives it a priority and explains its reasoning. Receive a JSON event by webhook, pass it to the agent and return the assessment. Try three fictional examples and keep everything in draft.
+> Build a Dify agent that summarizes a support request, suggests a priority and explains the choice. Receive the request as JSON by webhook, pass it to the agent and return the assessment. Try three fictional requests and keep everything in draft.
 
 Check the saved graph in Dify. Verify that the entry node is a webhook and that the three debug runs used different payloads. A successful Start run does not establish that the webhook worked. Record context use, tool calls, errors and any manual intervention separately. Keep credentials, actual event payloads and private URLs out of this repository.
 
@@ -49,11 +49,7 @@ Use an isolated workspace with two approved read-only API operations and synthet
 4. Save an inline agent node. Read the workflow node composer and compare its enabled provider IDs and tool names with the original agent.
 5. For a build-only request, verify the saved graph, draft status and empty run history. Do not send a webhook or trigger a preview.
 
-## Mock SOC acceptance check
-
-Verify that a default build has no generator. With the optional origin configured, generate both scenarios. Confirm that the event IDs match local delivery receipts and that no Dify run starts until the workflow tool is called. Check that the generated archive belongs to the event with mass file changes.
-
-During an authorized test, compare the received webhook body with the event. Confirm that the known host is identified correctly, that evidence is requested only when an ID exists, and that both run IDs have node logs. Check for tool names and statuses without copying raw bodies or headers into the chat.
+For a separate, authorized runtime check, send one synthetic webhook request that requires one of the two tools. Inspect the returned run ID with `get_run_logs`. Compare the webhook output fields, node statuses and recorded tool names and statuses with the same run in Dify. Confirm that an unused tool does not appear in `tool_activity` just because the agent has access to it. Verify the final answer against the test data without copying raw bodies, headers or tool arguments into the chat.
 
 ## Migration and rollback
 

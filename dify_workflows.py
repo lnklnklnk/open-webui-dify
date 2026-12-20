@@ -1,7 +1,7 @@
 """
 title: Dify Workflows
 description: Build and test Dify workflow drafts and Agent v2 configurations with a personal Console session.
-version: 2.2.1
+version: 2.3.0
 required_open_webui_version: 0.14.0
 requirements: httpx
 """
@@ -575,45 +575,6 @@ class Console:
                     return await _events(response, agent)
                 await response.aread()
                 return response.json()
-
-    async def generate_mock_alert(self, scenario_id, alert_type):
-        origin = _SITE.get("mock_soc_origin")
-        if not origin or origin not in _api_sources(_SITE.get("api_endpoints", [])):
-            raise Problem("Mock SOC is not configured for this installation.")
-        if scenario_id not in ("WS-01", "DC-01") or alert_type not in ("file_integrity", "file_activity"):
-            raise Problem("Choose WS-01 or DC-01 and file_integrity or file_activity.")
-        # Local delivery forces the simulator's own demo receiver, even when it
-        # has a default webhook. Dify's debug listener is a separate operation.
-        payload = {"scenario_id": scenario_id, "alert_type": alert_type, "target": "local"}
-        try:
-            async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=12) as sender:
-                async with sender.stream("POST", origin + "/api/events/send", json=payload) as reply:
-                    if reply.status_code != 200:
-                        raise Problem(f"Mock SOC returned HTTP {reply.status_code}. No Dify run was requested.")
-                    body = bytearray()
-                    async for chunk in reply.aiter_bytes(16384):
-                        body.extend(chunk)
-                        if len(body) > 65536:
-                            raise Problem("Mock SOC response exceeds 64 KiB.")
-            event = json.loads(body)
-            alert, delivery = event["alert"], event["delivery"]
-            if (
-                delivery.get("target") != "local" or delivery.get("status_code") != 200
-                or str(UUID(alert["id"])) != delivery.get("received_id")
-                or alert["agent"]["name"] != scenario_id
-                or not isinstance(alert["data"], dict)
-            ):
-                raise ValueError
-            if alert_type == "file_activity":
-                UUID(alert["data"]["evidence_id"])
-            elif "syscheck" not in alert:
-                raise ValueError
-        except httpx.HTTPError:
-            raise Problem("Mock SOC could not confirm delivery. No automatic retry was made.") from None
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise Problem("Mock SOC returned an invalid event or delivery receipt.") from None
-        # Do not expose the reference answer, delivery metadata or other envelope fields.
-        return _pick(alert, "id", "timestamp", "rule", "agent", "data", "syscheck")
 
     async def read_api_docs(self, url):
         origin, operations = await _api_document(url)
@@ -1435,17 +1396,6 @@ class Tools:
             # Raw validation errors and HTTP exceptions can include credentials or URLs.
             result = {"error": "Unexpected configuration, graph or Dify response. " + _UNKNOWN}
         return json.dumps(_safe(result, sessions.secrets if sessions else ()), ensure_ascii=False)
-
-    if _SITE.get("mock_soc_origin"):
-        async def generate_mock_alert(
-            self, scenario_id: str, alert_type: str, __user__: dict = None, __id__: str = ""
-        ) -> str:
-            """Generate a fresh Mock SOC test event for WS-01 or DC-01. Use file_integrity for a single
-            file change or file_activity for mass changes with evidence. Returns the alert for run_workflow
-            inputs. The simulator delivers locally and does not start a workflow."""
-            return await self._invoke(
-                __user__, __id__, Console.generate_mock_alert, scenario_id, alert_type
-            )
 
     async def read_api_docs(self, docs_url: str, __user__: dict = None, __id__: str = "") -> str:
         """Read approved GET operations and parameters from an API's Swagger /docs or /openapi.json URL."""

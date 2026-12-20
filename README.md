@@ -7,7 +7,7 @@ The target versions are **Open WebUI 0.14.0** and **Dify 1.21.0**. The Console A
 ## Install
 
 1. Use a trusted Open WebUI server with native Python tools enabled. Set `ENABLE_VALVE_ENCRYPTION=true` and provide a stable, private `WEBUI_SECRET_KEY`. Restrict access to people authorized to edit and run Dify drafts.
-2. Choose a Dify HTTPS origin reachable **from the Open WebUI server**. Both the Console and the debug webhook routes must be available on this origin. Identify the UUID of the teaching workspace. Use an account with the appropriate editor permissions.
+2. Choose a Dify HTTPS origin reachable **from the Open WebUI server**. Both the Console and the debug webhook routes must be available on this origin. Identify the UUID of the Dify workspace you want to use. Use an account with the appropriate editor permissions.
 3. Render a single file with the public site configuration. Replace the sample values below. The renderer uses only the Python standard library.
 
 ```sh
@@ -34,7 +34,7 @@ The tool refreshes an active connection on demand when the access or CSRF cookie
 
 An inline agent copy captures its model, instructions and supported API tool bindings. Changes to the original agent do not propagate to the copy. A live link requires an existing published roster agent. The tool has no publish or delete operation.
 
-**Draft execution can make real external calls.** Use synthetic inputs and review existing nodes before testing. Enforcing access between students requires appropriate Dify accounts, roles and workspaces. Personal credentials alone do not isolate apps in a shared workspace.
+**Draft execution can make real external calls.** Use synthetic inputs and review existing nodes before testing. Control access through Dify accounts, roles and workspaces. Personal credentials alone do not isolate apps in a shared workspace.
 
 ## Swagger API tools
 
@@ -42,26 +42,17 @@ Add one `--allow-get` per trusted endpoint when rendering the tool. Use addresse
 
 ```sh
 python3 configure.py --url https://dify.example.org --workspace 00000000-0000-4000-8000-000000000001 \
-  --allow-get 'https://inventory.example.org/hosts/{hostname}' \
-  --allow-get 'https://inventory.example.org/records/{record_id}'
+  --allow-get 'https://inventory.example.org/products/{sku}' \
+  --allow-get 'https://inventory.example.org/warehouses/{warehouse_id}'
 ```
 
 With those settings, a user can ask the model to create two tools from `https://inventory.example.org/docs`, attach them to a new agent and copy that agent into a draft. The integration retrieves the OpenAPI 3 JSON document at `/openapi.json`. It supports unauthenticated GET operations with simple path or query parameters. If no endpoint is configured, documentation import is disabled. A workspace owner or administrator with tool management permission must create providers.
 
 Custom API providers are workspace resources and are created immediately. Keeping the agent and workflow in draft does not hide a provider from other authorized workspace members. Creating a provider does not execute its operation.
 
-## Optional Mock SOC test events
+## Inspect a draft run
 
-For a training server that exposes Mock SOC, set `--mock-soc-origin` to an origin already configured through `--allow-get`. The generator is disabled by default.
-
-```sh
-python3 configure.py --url https://dify.example.org --workspace 00000000-0000-4000-8000-000000000001 \
-  --allow-get 'https://training.example.org/api/cmdb/hosts/{hostname}' \
-  --allow-get 'https://training.example.org/api/evidence/{evidence_id}' \
-  --mock-soc-origin https://training.example.org
-```
-
-Ask the model to generate one single-file event and one mass-change event, test the draft with each, and inspect both runs. The model calls `generate_mock_alert` to obtain a new event, passes that event to `run_workflow` and reads `get_run_logs` with the run ID. The simulator stores a synthetic archive for a mass-change event. The workflow remains unpublished.
+Ask the model to inspect the run ID returned by `run_workflow`. With that ID, `get_run_logs` reports node statuses and errors, webhook output field names and recorded agent tool calls. Without a run ID, it lists the five most recent debug runs for the workflow.
 
 ## Capabilities
 
@@ -71,7 +62,6 @@ Ask the model to generate one single-file event and one mass-change event, test 
 | Attach tools to an agent | `add_agent_tools` |
 | Discover models | `list_models` |
 | Manage workflow drafts | `list_workflows`, `create_workflow`, `get_workflow`, `validate_workflow`, `update_workflow` |
-| Generate training data when configured | `generate_mock_alert` |
 | Test and inspect drafts | `run_workflow`, `get_run_logs` |
 | Manage standalone agents | `list_agents`, `create_agent`, `get_agent`, `validate_agent`, `update_agent`, `run_agent` |
 | Integrate Agent v2 nodes | `get_agent_node`, `bind_agent` |
