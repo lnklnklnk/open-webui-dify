@@ -10,6 +10,12 @@ python3 -m unittest discover -s tests -v
 
 The tests exercise the settings form, cookie expiry, rotation under overlapping calls, two separate users, connection failures, version conflicts, draft creation, agent editing, webhook listener delivery and streamed results. The HTTP transport is simulated. The installation tests compile and load the rendered Python file without importing it as a package.
 
+## Release archive checks
+
+1. Extract the source archive from the [GitHub release](https://github.com/lnklnklnk/open-webui-dify/releases) into an empty directory. Check for `LICENSE`, `configure.py` and the unconfigured `_SITE = {}` template in `dify_workflows.py`. Reject archives containing a rendered `build/` directory, credentials or site certificates.
+2. Compare the tag with the tool's `version` header, [changelog](../CHANGELOG.md) and [compatibility matrix](compatibility.md). Run the [development commands](../README.md#development) from the extracted directory.
+3. Use the [sample render command](../README.md#render-a-site-specific-file) with the example values. Check that the generated file retains the version and license. Use this file only for offline checks. Render a fresh copy with the staging site's settings before testing against Dify.
+
 ## Staging checks
 
 Use a private tool ID and a disposable Dify workspace. Keep the existing tool available during verification. The following actions create drafts and may consume model quota. Review the destination, account permissions and potential external effects first.

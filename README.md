@@ -4,22 +4,36 @@
 
 Build Dify workflow drafts, create Swagger API tools and configure Agent v2 from an Open WebUI chat. Each person signs in to their own Dify account. The tool uses the Dify Console API, with no personal access token, shared administrator credentials or separate integration service.
 
-The target versions are **Open WebUI 0.14.0** and **Dify 1.21.0**. The Console API is an internal interface. Run the [staging checks](docs/verification.md) before deploying or changing either version. The offline suite simulates these interfaces.
+**[v2.3.0](https://github.com/lnklnklnk/open-webui-dify/releases/tag/v2.3.0) · Pre-release** · [Changelog](CHANGELOG.md) · [Compatibility](docs/compatibility.md) · [Staging checks](docs/verification.md#staging-checks)
+
+> [!WARNING]
+> Use a disposable workspace and synthetic data. Long results can expose sensitive fields to the chat model when the tool shortens them. Draft runs can call external services. Live integration with Dify's internal Console API still needs verification.
 
 ## Install
 
-1. Use a trusted Open WebUI server with native Python tools enabled. Set `ENABLE_VALVE_ENCRYPTION=true` and provide a stable, private `WEBUI_SECRET_KEY`. Restrict access to people authorized to edit and run Dify drafts.
-2. Choose a Dify HTTPS origin reachable **from the Open WebUI server**. Both the Console and the debug webhook routes must be available on this origin. Identify the UUID of the Dify workspace you want to use. Use an account with the appropriate editor permissions.
-3. Render a single file with the public site configuration. Replace the sample values below. The renderer uses only the Python standard library.
+Download and extract the [v2.3.0 source archive](https://github.com/lnklnklnk/open-webui-dify/archive/refs/tags/v2.3.0.zip). Open the directory containing `configure.py` and `dify_workflows.py`. Check the [compatibility matrix](docs/compatibility.md) before installing.
+
+1. Use a trusted HTTPS Open WebUI server with native Python tools, one worker and one replica. The target WebUI versions use Python 3.11 or 3.12, Pydantic 2 and HTTPX. Set `ENABLE_VALVE_ENCRYPTION=true` and provide a stable, private `WEBUI_SECRET_KEY`. Restrict access to people authorized to edit and run Dify drafts.
+2. Choose a Dify HTTPS origin reachable **from the Open WebUI server**. Webhook debugging also needs the debug route on this origin. Identify the workspace UUID and use a Dify account with password sign-in and appropriate editor permissions.
+3. Choose one of the two installation methods below.
+
+### Render a site-specific file
+
+Replace the sample values and run this command in the extracted directory. The renderer uses only the Python standard library.
 
 ```sh
 python3 configure.py --url https://dify.example.org --workspace 00000000-0000-4000-8000-000000000001
 ```
 
-For a private certificate authority, add `--ca /path/to/ca.pem` with the public CA certificate. Keep the generated `build/` directory out of version control.
+For a private certificate authority, add `--ca /path/to/ca.pem` with the public CA certificate. Install `build/dify_workflows.py`. Keep the generated `build/` directory out of version control and release archives.
 
-4. In Open WebUI, open **Workspace → Tools**, create a tool with a new ID such as `dify_workflows_v2` and paste the contents of `build/dify_workflows.py`. Save it privately and enable it for a test account. The server needs Python 3.11 or later, Pydantic 2 and HTTPX.
-5. For an environment-based installation, set `DIFY_CONSOLE_URL`, `DIFY_WORKSPACE_ID` and optionally `DIFY_CONSOLE_CA_PEM` on the Open WebUI server and install the unrendered [dify_workflows.py](dify_workflows.py) instead. A rendered site takes precedence over these variables.
+### Use server environment variables
+
+Set `DIFY_CONSOLE_URL`, `DIFY_WORKSPACE_ID` and optionally `DIFY_CONSOLE_CA_PEM` on the Open WebUI server. Install the unrendered [dify_workflows.py](dify_workflows.py). A rendered file pins the origin and workspace. If you omit `--ca`, it still reads `DIFY_CONSOLE_CA_PEM` from the environment.
+
+### Load the chosen file in Open WebUI
+
+Open **Workspace → Tools**, create a tool with a new ID such as `dify_workflows_v2` and paste the entire chosen file. Save it privately and grant the test account read access without permission to edit Python. Use the [staging checks](docs/verification.md#staging-checks) after installation and after any platform upgrade.
 
 ## Connect a personal account
 

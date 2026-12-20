@@ -1,0 +1,22 @@
+# Changelog
+
+## [2.3.0](https://github.com/lnklnklnk/open-webui-dify/releases/tag/v2.3.0) · 2026-12-20
+
+First tagged pre-release. Changes below are relative to the previous untagged 2.0.1 snapshot.
+
+### Added
+
+- Inspect approved OpenAPI 3 GET operations and register one unauthenticated operation per Dify API provider. Import requires administrator-configured `--allow-get` routes.
+- List workspace API tools, attach them to standalone agents and preserve supported tool bindings when copying an agent into a workflow.
+- Inspect webhook output field names and Agent v2 tool activity with `get_run_logs`. The connector reads recorded calls from persisted action logs and flags truncated tool lists.
+- Include the [MIT license](LICENSE) in both the template and rendered Python tool.
+
+### Installation and limits
+
+- [Choose a single-file installation method](README.md#install). Existing installations can keep using the unrendered file with server environment variables. Rebuild any site-specific copy from this release.
+- The connector exposes 20 operations. Creating an API provider changes the shared workspace immediately. Running a draft can make real external calls.
+- Use synthetic data only. Shortening a large result can expose sensitive values to the chat model. Live Open WebUI and Dify integration remains unverified. Review the [compatibility matrix](docs/compatibility.md) and [staging checks](docs/verification.md#staging-checks).
+
+## 2.0.1 · 2026-12-19
+
+The [untagged baseline](https://github.com/lnklnklnk/open-webui-dify/tree/95b2b32a72f7e3d4541db8bb103bc4476f3d8d00) supported personal Console sessions, workflow draft editing, Agent v2 and webhook debugging. It preserved the requested inline agent task when Dify returned an older task during a save.
