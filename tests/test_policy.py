@@ -25,12 +25,13 @@ class PolicyTests(Case):
     async def test_privilege_groups_independent_even_with_cached_spec(self):
         for profile in ({"read"}, {"edit"}, {"run"}, {"register"}, {"read", "typo"}, set()):
             with self.subTest(profile=profile), patch.object(d, "_PERMISSIONS", profile):
-                visible = {n for n in dir(self.client) if not n.startswith("_")}
+                visible = {n for n in dir(self.client) if not n.startswith("_") and n != "UserValves"}
                 enabled = set()
                 if profile and not profile - d._GROUPS.keys():
-                    enabled = d._CONNECTIONS.union(*(d._GROUPS[g] for g in profile))
+                    enabled = set().union(*(d._GROUPS[g] for g in profile))
                 self.assertEqual(visible, enabled)
-                for name, args in [("run_workflow", [APP, {}]), ("create_workflow", ["name"]),
+                for name, args in [("run_workflow", [APP, {}]), ("start_workflow_test", [APP]),
+                                   ("check_workflow_test", [APP, AGENT]), ("create_workflow", ["name"]),
                                    ("create_api_tool", ["url", "op", "name"]), ("list_agents", [])]:
                     if name not in enabled:
                         result = await self.call(name, *args)
@@ -61,7 +62,7 @@ class PolicyTests(Case):
 
     async def test_disconnect_cancels_pending_approval(self):
         async def disconnect(event):
-            await d.Sessions(self.user, TOOL).replace(None, None)
+            self.store.rows[(TOOL, self.user["id"])] = d.Tools.UserValves(DISCONNECT=True).model_dump()
             return True
 
         result = await self.call("run_workflow", APP, {}, details=False, __event_call__=disconnect)

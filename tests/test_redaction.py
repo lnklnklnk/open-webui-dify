@@ -61,7 +61,7 @@ class RedactionTests(Case):
         # A repeated marker makes a leak detectable even if only one character survives.
         self.token = "Q" * 24
         blob = self.encrypt({**self.session(), "access_token": self.token})
-        d._store().access((TOOL, self.user["id"]), revision=self.session()["revision"], blob=blob)
+        self.store.rows[(TOOL, self.user["id"])]["SESSION"] = blob
 
     def extra(self, request):
         if request.url.path == DRAFT:

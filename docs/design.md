@@ -30,15 +30,16 @@ When the programmatic API covers the task, a scoped PAT lets you limit access wi
 
 Only the administrator configures the destination, CA, permissions and workspace UUID. WebUI [injects the user and tool identity](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/tools.py#L542-L584) and [filters reserved arguments](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/tools.py#L382-L387). The connector filters the [catalog at import](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/tools.py#L1443-L1463) and checks each invocation independently. Changing a description, passing a model-generated Boolean or using a cached schema cannot grant an action.
 
-The old UserValves constructor received editable settings without a verified user and tool identity. Version 3 starts sign-in through a host-injected [interactive callback for the user's browser](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/socket/main.py#L2094-L2164). The chat model can ask for a dialog, so cancel any unsolicited sign-in. WebUI [uses the password input option](https://github.com/open-webui/open-webui/blob/v0.14.3/src/lib/components/chat/Chat.svelte#L2447-L2459) to show a [visually masked field](https://github.com/open-webui/open-webui/blob/v0.14.3/src/lib/components/common/ConfirmDialog.svelte#L204-L215). Masking depends on the browser and [CSS](https://github.com/open-webui/open-webui/blob/v0.14.3/src/app.css#L401-L404). Cancel if masking fails. Verify this with a disposable account.
+Sign in through the tool's personal **Valves** form (`UserValves`). When you save `EMAIL` and `PASSWORD`, a synchronous Pydantic `model_validator` signs in over HTTPS and checks the active workspace before WebUI saves the settings. Dify expects a Base64-encoded password. Both HTTPX requests share a 10-second budget. A blocking network operation can overrun it and delay other requests on the WebUI worker.
 
-The server exchanges the password immediately over HTTPS. Base64 is Dify's wire format. The password is absent from the model arguments, tool results and session record. Trusted administrators, installed Python tools, the WebUI process, the browser and any logging layer with access to requests or interactive events remain security boundaries. See [log controls](security.md#test-sign-in-and-logging).
+The form excludes `EMAIL`, `PASSWORD` and `DISCONNECT` from saved settings. The model has no sign-in or disconnect method. Browser confirmations cover changes, tests and sharing details with the model. The WebUI server still receives the credentials, so review [log controls](security.md#test-sign-in-and-logging).
 
 ## Session lifecycle
 
-- The [WebUI encryption helper](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/valves.py#L14-L43) seals the cookies, host, workspace, user, tool ID and revision. The server stores them in `DATA_DIR/dify-workflows/sessions.sqlite3`. Lookup keys and revisions remain visible. Legacy settings and imported ciphertext are ignored. Data copied between owners, tools, origins, workspaces or revisions fails before session use.
-- Login uses asynchronous HTTP, a 15-second network deadline and a 15-second interval between attempts per user and tool. Each dialog has a 60-second timeout. Login and renewal save only if the previous revision is still current. Disconnect replaces it with an empty record and a fresh revision. A late refresh cannot undo it. A request already delivered to Dify cannot be recalled.
-- Ordinary and `__Host-` cookies use the lifetimes returned by Dify. When access or CSRF has five minutes or less left, the next call [renews the session](https://github.com/langgenius/dify/blob/1.21.0/api/controllers/console/auth/login.py#L468-L502). Only renewal sends the refresh cookie. One worker coordinates renewal, confirmations and concurrent runs. Multiple replicas are outside the supported configuration.
+- The [WebUI encryption helper](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/valves.py#L14-L43) seals the cookies, origin and workspace in `SESSION`. WebUI stores it in the user's encrypted tool settings. The form schema hides this field, but settings responses can include it. Treat the entire record as a secret.
+- On each call, the connector uses `_store()` to load WebUI settings for the authenticated user and tool ID. It checks the saved origin and workspace. WebUI's settings access controls isolate the records. Never copy a `SESSION` between them.
+- Ordinary and `__Host-` cookies use the lifetimes returned by Dify. When access or CSRF has five minutes or less left, the next call [renews the session](https://github.com/langgenius/dify/blob/1.21.0/api/controllers/console/auth/login.py#L468-L502). Only renewal sends the refresh cookie. Run one WebUI worker on one replica so calls share the per-user, per-tool renewal lock.
+- Before saving rotated cookies, the connector reloads the settings, checks that `SESSION` is unchanged and preserves the other fields. The check and write are separate. A concurrent form save can overwrite a renewal, or a late renewal can undo a disconnect. To clear the local session, wait for calls to finish, reopen the form, select `DISCONNECT` and save. Revoke remote access separately in Dify.
 - An unauthorized GET can refresh once. If a different connection has replaced the one in use, the pending operation stops. Never switch Dify workspaces during a tool call. A workspace check at the start of a call cannot prevent a simultaneous change on the server.
 
 ## Model access and confirmation
@@ -81,14 +82,24 @@ Compare with `schema_sha256` for newly created providers. Use the reviewed UUID 
 
 Only one `trigger-webhook` with JSON POST and a configured 2xx response is supported. A plain Agent v2 node exposes `text`. The trigger provides `_webhook_raw`.
 
+For a supplied JSON payload, `run_workflow` handles delivery and execution in one call.
+
 1. Review the [trigger metadata](https://github.com/langgenius/dify/blob/1.21.0/api/controllers/console/app/workflow_trigger.py#L105-L127) and approve the test. Ensure nobody else uses the listener. The in-process lock prevents concurrent tests of this node through this tool instance only.
 2. The first [poll](https://github.com/langgenius/dify/blob/1.21.0/api/controllers/console/app/workflow.py#L1705-L1755) may already run a queued event. In that case the connector stops, preserves any observed run ID and withholds previous content.
 3. When waiting, send one JSON event through a fresh client to the configured origin's [debug-only route](https://github.com/langgenius/dify/blob/1.21.0/api/controllers/trigger/webhook.py#L87-L118) without Console cookies. Never follow redirects. An unexpected response code leaves delivery uncertain.
 4. Poll according to `retry_in` in milliseconds within a 30-second waiting budget. Inspect `delivery` separately from execution status. Check history on any ambiguous result.
 
+### External delivery
+
+For a separate sender, `start_workflow_test` requests explicit approval to expose the private test URL and process an event whose contents are unknown. It polls once. Only a waiting response releases a URL. The connector builds that URL from the configured HTTPS origin, the debug path and the validated webhook ID. It ignores any destination supplied in the metadata.
+
+The worker reserves the listener for 120 seconds and stores up to 128 pending tests in memory. Each reservation identifies the caller, tool, workspace, session revision, draft fingerprint and webhook. It stores no payload, URL or session credentials. A restart loses the reservation. Other workers and direct Studio users can still compete for the same listener.
+
+`check_workflow_test` verifies the reservation before processing an event. It consumes the reservation before the trigger request and renews it only for a waiting result or a specific running or pending run. The original deadline stays fixed. A later check with a known run ID uses a GET for that ID. A lost trigger response requires inspecting history. The connector never retries event delivery.
+
 ## Run diagnostics
 
-Requests have a 150-second total budget including dialogs, a 512 KiB argument limit and four concurrent tests per loaded instance. The connector requests identity encoding and rejects unexpected compression. Limits are 1 MB per OpenAPI document, 2 MiB per Console JSON response and 4 MiB per event stream, with at most 4,096 nonempty lines of at most 256 KiB each. A local timeout or cancellation cannot stop work already accepted by Dify.
+Tool calls have a 150-second total budget including confirmations, a 512 KiB argument limit and four concurrent tests per loaded instance. The connector requests identity encoding and rejects unexpected compression. Limits are 1 MB per OpenAPI document, 2 MiB per Console JSON response and 4 MiB per event stream, with at most 4,096 nonempty lines of at most 256 KiB each. A local timeout or cancellation cannot stop work already accepted by Dify.
 
 `get_run_logs` lists five recent debug runs, or up to 30 node summaries per page for one run. Follow `next_offset`. Detailed summaries include up to five errors per page, 24 webhook output field names and twenty observed agent calls per node. A missing log is inconclusive. Compare the actual answer with the test input.
 

@@ -6,12 +6,7 @@ Optional strings default to `""`, page numbers to `1`, offsets to `0` and `detai
 
 ## Connections
 
-Both methods are available in every valid profile. A read can also renew the stored session.
-
-| Method | Required | Optional | Result and effect | Common reasons to stop |
-| --- | --- | --- | --- | --- |
-| `connect_dify` | — | — | Opens WebUI dialogs and replaces the caller's encrypted connection on success. Returns `connected`. | Missing dialog, login refused, encryption unavailable or wrong workspace. Keep credentials out of chat. |
-| `disconnect_dify` | — | — | Forgets the caller's connection for this tool. Returns `disconnected` and `revoked_in_dify=false`. | Cancellation leaves the connection in place. Revoke the session separately in Dify if necessary. |
+Use [personal Valves](../README.md#connect-a-personal-account) to sign in or disconnect. A read can renew the session. Credentials are never tool arguments.
 
 ## Read
 
@@ -52,6 +47,8 @@ A draft run can spend model quota and call external systems. Use synthetic data.
 | Method | Required | Optional | Result and effect | Common reasons to stop |
 | --- | --- | --- | --- | --- |
 | `run_workflow` | `app_id`, `inputs` | `details` | Tests the current draft. Pass Start variables by name or one JSON object as the webhook POST body. Returns `status`, available metrics and `run_id` when known. Details can include `outputs`. | Invalid graph, changed revision or busy listener. The first poll can execute an old event. If `previous_event=true`, inspect history before any retry. |
+| `start_workflow_test` | `app_id` | — | Arms one draft webhook after approval. When `status="waiting"`, returns `test_id`, `test_url`, `retry_after_ms` and `expires_in` in seconds. | Busy listener, unsupported draft or a queued event. Only send a new event after a confirmed waiting result. |
+| `check_workflow_test` | `app_id`, `test_id` | `details` | Checks the same listener. After Dify identifies the run, further checks read only that run. Returns `status`, available metrics and `run_id` when known. Details can include `outputs`. | Expired test, changed session, draft or webhook, or an uncertain result. Inspect history before attempting another test. |
 | `run_agent` | `agent_id`, `query` | `details` | Sends one message to draft Preview. Returns `status` and available message and conversation IDs. Details can include `answer`. | Preview unavailable, changed agent or unverified completion. Check Preview in Studio. |
 
 ## Register
@@ -102,6 +99,15 @@ The selector's first element identifies an upstream node. Its second names the o
 
 Read `get_workflow` for the latest revision. Call `patch_workflow` with that `app_id` and `draft_hash`, `node_id="out"` and `changes={"title":"Result"}`. This preserves the End selector. For a graph larger than 9,000 characters, a full read yields `graph_json` pages. Keep the same details setting, node selection and revision, pass each `next_offset` as `offset`, and concatenate the pages before parsing. The same rule applies to `summary_json` and `node_json`.
 
+### Test a webhook with an external sender
+
+1. Use a saved draft with one JSON POST webhook. Call `start_workflow_test(app_id)`. Review the approval carefully. The chat and model provider will receive a private URL. If the first poll processed an older event, stop and inspect the history.
+2. With `status="waiting"` and both `test_id` and `test_url`, ask a trusted sender to deliver one synthetic event directly to `test_url`. Keep the sender's receipt. A successful delivery confirms acceptance, and the graph can still fail.
+3. Wait at least `retry_after_ms` milliseconds and call `check_workflow_test(app_id, test_id)`. Continue for `waiting`, `pending` or `running` while the test remains active. Never send the event again. A check can wait for a streamed execution to finish.
+4. Use `get_run_logs(app_id, run_id, details=True)` with the returned run ID and approval for details. Compare the receipt with the event in Dify Studio. The connector limits trace details to selected fields. On timeout, expiry or `unknown`, inspect history before taking further action.
+
+The connector reserves one listener for up to 120 seconds on the same worker. The Dify URL can outlive that reservation. Do not copy it into reports or logs.
+
 ### Configure an agent and use it in a webhook
 
 1. Choose a provider and model from the same `list_models` row. Use its `name` as `model`. Validate and save the agent instructions with the current agent revision.
@@ -117,13 +123,13 @@ Stop on `partial` or `unknown`. Preserve the returned IDs and follow `next_read`
 
 ## Schema and message sizes
 
-The [Open WebUI 0.14.3 schema snapshot](../tests/webui-0.14.3.json) measures the public method catalog in compact UTF-8 JSON. Both connection methods are included in each total.
+The [Open WebUI 0.14.3 schema snapshot](../tests/webui-0.14.3.json) measures the public method catalog in compact UTF-8 JSON. Personal Valves are outside the model catalog.
 
 | Enabled groups | Methods | Schema bytes | Increase from preceding row |
 | --- | ---: | ---: | ---: |
-| `read` | 13 | 5,270 | — |
-| `read,edit` | 20 | 9,263 | 3,993 |
-| `read,edit,run,register` | 23 | 11,007 | 1,744 |
+| `read` | 11 | 4,936 | — |
+| `read,edit` | 18 | 8,929 | 3,993 |
+| `read,edit,run,register` | 23 | 11,351 | 2,422 |
 
 In a synthetic Start → End draft, changing the title of `out` to `Result` used 174 bytes of compact JSON arguments and 217 bytes for the successful result. This excludes the method catalog, chat history and provider framing. Token counts depend on the model and tokenizer.
 

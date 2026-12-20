@@ -15,7 +15,7 @@ Build and test Dify workflows and agents from an Open WebUI chat. Open the resul
 
 **Edit the agent itself.** I wanted to create a standalone Dify agent from scratch, change its model and instructions, attach API tools, then test a copy as an Agent v2 node in a workflow. The connector uses the same internal Console API as the Dify editor. It can save the draft, send a test event to its debug webhook and show which tools the agent called.
 
-**One installation, individual accounts.** I also wanted each person on a shared Open WebUI server to work with their own Dify permissions. A shared connection with a static Bearer token sends the same credential for everyone. With this tool, the administrator sets the Dify server and workspace once. Each user signs in through dedicated WebUI dialogs. The tool stores an encrypted Dify session for that user and renews it on demand. Nobody needs to generate or share a token.
+**One installation, individual accounts.** I also wanted each person on a shared Open WebUI server to work with their own Dify permissions. A shared connection with a static Bearer token sends the same credential for everyone. With this tool, the administrator sets the Dify server and workspace once. Each user signs in through the tool's personal Valves. Open WebUI stores an encrypted Dify session in that user's settings. The tool renews it on demand. Nobody needs to generate or share a token.
 
 ### Why we use the Console API today
 
@@ -31,13 +31,13 @@ Suppose you register a product lookup tool and want your existing support agent 
 
 ### Check the deployment first
 
-- Use [Open WebUI 0.14.3 and Dify 1.21.0](docs/compatibility.md) as staging targets. You need a trusted WebUI server with native Python tools, Python 3.11 or 3.12, an interactive browser session, one worker, one replica and persistent local `DATA_DIR`. The sandboxed loader cannot run this tool. Live integration is pending.
+- Use [Open WebUI 0.14.3 and Dify 1.21.0](docs/compatibility.md) as staging targets. You need a trusted WebUI server with native Python tools, Python 3.11 or 3.12, an interactive browser session, one worker and one replica. The sandboxed loader cannot run this tool. Live integration is pending.
 - Require HTTPS and WSS to WebUI and HTTPS from its server to Dify. Set `ENABLE_VALVE_ENCRYPTION=true` and a private, persistent `WEBUI_SECRET_KEY` in the WebUI server process. Disable credential, body and socket capture. Follow the [security checklist](docs/security.md) before signing in.
 - Dify must accept email and password sign-in. Select the target workspace in Dify. In the **same authenticated browser**, open `/console/api/workspaces/current/summary` on your Console API origin. Copy only the [top-level `id`](https://github.com/langgenius/dify/blob/1.21.0/api/controllers/console/workspace/workspace.py#L290-L303) UUID. If the route requires extra headers, use the Response tab of the existing summary request in Developer Tools. Never export network traffic, cookies or headers.
 - The WebUI chat model needs tool calling. Agent v2 separately needs a model available **inside Dify**. A simple Start → End test needs no Dify model.
 - Review the [release archives](https://github.com/lnklnklnk/open-webui-dify/releases) and [security policy](SECURITY.md). **3.0.0 is unreleased.** For staging from a reviewed commit, extract its source archive and open the root containing `configure.py`, `LICENSE` and `dify_workflows.py`. Check the commit, tool version header, license and [checksums](docs/verification.md#release-archive-checks). Do not deploy the old v2.3.0 pre-release.
 
-Choose **one** installation path. Both default to read access plus interactive connection management.
+Choose **one** installation path. Both default to read access. Personal sign-in is available in every profile.
 
 ### Render a site-specific file
 
@@ -72,9 +72,11 @@ Set `DIFY_CONSOLE_URL` and `DIFY_WORKSPACE_ID` in the environment of the **WebUI
 
 ## Connect a personal account
 
-Select the configured workspace in Dify. Enable **Dify Workflows** in a WebUI chat and ask it to call `connect_dify`. Enter your email and password **only in the expected WebUI dialogs** for the approved Dify origin. Cancel unexpected or visibly unmasked prompts. Never put credentials in the conversation. The server sees the password during sign-in. This version has no personal Valves form or credential argument.
+1. Select the configured workspace in Dify. In Open WebUI, open the **personal Valves** for **Dify Workflows**.
+2. Enter your Dify email in `EMAIL` and password in `PASSWORD`. Leave `DISCONNECT` off and save. The tool exchanges the credentials for an encrypted session before WebUI saves your settings. Never send credentials in chat.
+3. Enable the tool in a chat. To reconnect, enter your credentials again in personal Valves. To forget the connection, select `DISCONNECT` and save. Revoke active sessions separately in Dify.
 
-Each connection is encrypted on the server. Reconnect with `connect_dify`. To forget the local session, use `disconnect_dify` and confirm. Revoke existing sessions in Dify separately. Shared Dify workspaces still have shared resources.
+An existing 2.x session can be reused with the same tool ID, origin, workspace and encryption key. Treat even the encrypted `SESSION` value as a secret. See [session handling and limits](docs/design.md#session-lifecycle).
 
 ## Try it
 
@@ -95,6 +97,8 @@ Review each WebUI confirmation. Expect a new `app_id`, then `saved: true`, `comp
 > Test Echo check once with message equal to alpha. Return the run ID and the value of echo. Ask before sharing the output.
 
 Approve only the expected operation and data. Inspect the returned run ID in Dify Studio. Repeat separately with `beta`. End must return `alpha` first and `beta` second. Stop on an unknown result and [inspect history](docs/recovery.md) before any retry.
+
+When a separate application sends the event, [start an external webhook test](docs/methods.md#test-a-webhook-with-an-external-sender). Approve sharing the private debug URL with the model, have the application send one event and check the same test until Dify reports a result. Use `run_workflow` when you already have the JSON body.
 
 For Agent v2 and webhooks, follow the [staging scenarios](docs/verification.md#model-acceptance-check). The connector can copy a draft agent or link a published one. It has no publish or delete operation.
 
@@ -121,10 +125,9 @@ The [method reference](docs/methods.md) covers inputs, effects, outputs and reco
 
 | Permission | Available methods |
 | --- | --- |
-| Connection management | `connect_dify`, `disconnect_dify` |
 | `read` | `list_models`, `list_workflows`, `get_workflow`, `validate_workflow`, `get_run_logs`, `list_agents`, `get_agent`, `validate_agent`, `get_agent_node`, `read_api_docs`, `list_api_tools` |
 | `edit` | `create_workflow`, `patch_workflow`, `update_workflow`, `create_agent`, `update_agent`, `add_agent_tools`, `bind_agent` |
-| `run` | `run_workflow`, `run_agent` |
+| `run` | `run_workflow`, `start_workflow_test`, `check_workflow_test`, `run_agent` |
 | `register` | `create_api_tool` |
 
 ## Development
@@ -139,7 +142,7 @@ python3 -m venv .venv
 .venv/bin/python scripts/check_links.py
 ```
 
-Tests use synthetic data, temporary SQLite files and simulated HTTP responses. The [dependency review](docs/security.md#dependency-review) separates test versions from the host image.
+Tests use synthetic data, in-memory WebUI settings and simulated HTTP responses. The [dependency review](docs/security.md#dependency-review) separates test versions from the host image.
 
 ## License
 

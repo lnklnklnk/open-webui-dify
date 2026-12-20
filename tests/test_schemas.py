@@ -33,7 +33,7 @@ class SchemaTests(unittest.TestCase):
     def test_rendered_profiles_match_webui_snapshot(self):
         # Snapshot produced with tagged WebUI loader functions, not the helper above.
         snapshot = json.loads(Path(__file__).with_name("webui-0.14.3.json").read_text())
-        for groups, count in [(("read",), 13), (("edit",), 9), (("register",), 3), (("run",), 4),
+        for groups, count in [(("read",), 11), (("edit",), 7), (("register",), 1), (("run",), 4),
                               (("read", "edit", "run", "register"), 23)]:
             namespace = {"__name__": "tool_test"}
             exec(compile(render(ORIGIN, WORKSPACE, permissions=groups), "dify_workflows.py", "exec"), namespace)
@@ -47,7 +47,7 @@ class SchemaTests(unittest.TestCase):
                 props = spec["parameters"]["properties"]
                 self.assertFalse(any(re.match(r"__|password|token|session", k) for k in props))
                 self.assertTrue(all(p["description"].strip() for p in props.values()))
-            budget = 5500 if groups == ("read",) else 11500
+            budget = 5500 if groups == ("read",) else 12000
             self.assertLessEqual(len(json.dumps(actual, separators=(",", ":")).encode()), budget)
 
     def test_only_admin_controls_strict_mode(self):

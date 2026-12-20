@@ -4,14 +4,15 @@
 
 ### Breaking changes
 
-- Require Open WebUI 0.14.3, a trusted interactive browser session and persistent local storage. Replace personal settings with server-side encrypted sessions. [Migrate from 2.x](docs/recovery.md) and reconnect each user.
+- Target Open WebUI 0.14.3 for interactive approvals. Personal sign-in and encrypted session storage remain in WebUI UserValves. See [upgrade and recovery](docs/recovery.md).
 - Default to read access. Enable editing, execution and shared provider registration separately. Sensitive reads and actions need human confirmation.
 - Use the returned draft version for paginated reads and edits. Switch single-node changes to `patch_workflow`. Review graph changes and verify agent copies before execution.
 - Check `code`, `sent`, `verified` and the run ID before retrying. Detailed content now requires opt-in. The [reference](docs/methods.md) documents new limits and fields.
 
 ### Added
 
-- Strict provider checks, bounded streaming, concurrent sign-in safeguards and webhook listener coordination.
+- Start a webhook test with `start_workflow_test`, let an external application send one event and follow it with `check_workflow_test`. The user must approve sharing the debug URL.
+- Strict provider checks, bounded streaming, session change checks and webhook listener coordination.
 - CI for both Python versions, locked test dependencies, secret checks and [reporting guidance](SECURITY.md).
 
 ### Security

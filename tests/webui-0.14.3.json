@@ -65,10 +65,28 @@
     }
   },
   {
-    "name": "connect_dify",
-    "description": "Sign in only in native WebUI dialogs. Never request credentials in chat.",
+    "name": "check_workflow_test",
+    "description": "Poll after retry_after_ms. Never resend. Inspect run_id with get_run_logs.",
     "parameters": {
-      "properties": {},
+      "properties": {
+        "app_id": {
+          "description": "Workflow UUID.",
+          "type": "string"
+        },
+        "test_id": {
+          "description": "ID from start_workflow_test.",
+          "type": "string"
+        },
+        "details": {
+          "default": false,
+          "description": "Share outputs after consent.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "app_id",
+        "test_id"
+      ],
       "type": "object"
     }
   },
@@ -142,14 +160,6 @@
       "required": [
         "name"
       ],
-      "type": "object"
-    }
-  },
-  {
-    "name": "disconnect_dify",
-    "description": "Forget your server-side connection after confirmation. Dify revocation is separate.",
-    "parameters": {
-      "properties": {},
       "type": "object"
     }
   },
@@ -429,6 +439,22 @@
       "required": [
         "app_id",
         "inputs"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "start_workflow_test",
+    "description": "Arm a webhook after consent. Send one external event to test_url only when waiting.",
+    "parameters": {
+      "properties": {
+        "app_id": {
+          "description": "Workflow UUID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app_id"
       ],
       "type": "object"
     }

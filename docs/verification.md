@@ -8,7 +8,7 @@ Follow [Development](../README.md#development) to install the test dependencies.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-The tests exercise interactive login and encrypted local storage, cookie expiry, rotation under overlapping calls, two separate users, connection failures, version conflicts, draft creation, agent editing, webhook listener delivery and streamed results. The HTTP transport is simulated. The installation tests compile and load the rendered Python file without importing it as a package.
+The tests exercise the personal `UserValves` form, encrypted session storage, cookie expiry, rotation under overlapping calls, two separate users, connection failures, version conflicts, draft creation, agent editing, webhook listener delivery and streamed results. The HTTP transport is simulated. The installation tests compile and load the rendered Python file without importing it as a package.
 
 ## Release archive checks
 
@@ -22,19 +22,22 @@ Use a private tool ID and a disposable Dify workspace. Disable untrusted or vuln
 
 | Check | Expected observation |
 | --- | --- |
-| Connect a test account | The expected sign-in dialogs work over WSS, the password is masked, and no credentials appear in tool parameters, results, settings or exports. Run [log checks](security.md#test-sign-in-and-logging). |
+| Connect a test account | Save `EMAIL` and `PASSWORD` in personal **Valves**. Verify password masking, empty credential fields on reopening and a hidden `SESSION`. Check that sign-in requires no model call and credentials stay out of tool parameters and results. Run [log checks](security.md#test-sign-in-and-logging). |
+| Check slow sign-in | Measure how long a delayed Console response blocks the form and affects a second user's read. Record timings and deployment versions without credentials. |
 | Verify grants | A non-admin account can invoke only its allowed methods and cannot edit the Python. Denying a confirmation blocks the action. An old dialog cannot approve a changed draft. |
 | Check the workspace | A different active workspace blocks reads and writes until corrected. |
-| Test isolation | Two users can connect independently. Disconnecting one leaves the other signed in. |
-| Check renewal | After the renewal threshold, the next call succeeds without a password. Parallel calls share one rotation on the same worker. |
+| Test isolation | Two users can connect independently. Once calls finish, save `DISCONNECT` for one user. Only that user needs to sign in again. |
+| Check renewal | After the renewal threshold, the next call succeeds without a password. Parallel calls share one rotation on the same worker. Other settings survive. Avoid saving the form while calls run. |
 | Create a plain workflow | A Start to End draft returns the supplied test input. The debug history contains its run ID. |
 | Edit concurrently | Use separate editors. Save only settings in Studio during a graph-only edit. Repeat for conversation and environment variables and a conflicting graph change. Verify both edits survive or there is a conflict. Restore the test fixture between trials. |
 | Test versioned pages | Change a binding between pages. Reject the old cursor. Inspect one node, patch its title, and compare the remaining nodes, edges and protected values. |
-| Test limits | Disconnect after a run starts. Inspect the ID without retrying. Verify history pagination and no duplicate execution. |
+| Test limits | Interrupt the client connection after a run starts. Inspect the ID without retrying. Verify history pagination and no duplicate execution. |
 | Create an agent | Its model and prompt match the editor. If standalone Preview is disabled, verify the explicit limitation. |
 | Create an inline copy | The workflow node has an inline binding, a snapshot ID and the intended task. No roster agent was published. |
 | Edit the same inline node | Change the task from static text to a reference to the webhook body. Copy the agent again at the same node ID. Read the draft and verify that the task and its input reference match the edit. |
 | Test a webhook | One debug event reaches the actual webhook trigger. Verify the input, Agent v2 output and End result in Dify. |
+| Test a separate sender | Start a test and check it before sending. Verify `waiting` and no new run. Send one synthetic event through the external application. Check the same test, read logs by run ID and compare the sender's event ID with the webhook body in Studio. Verify only one new run and no publication. |
+| Check listener isolation | A second user cannot check the first user's test. Replacing the webhook with Start or changing the approved draft must block further trigger polls. |
 | Test a roster link | Use a pre-existing, published agent. Reopen the graph and verify that the binding still references its ID after an edit. |
 | Inspect the network | All management calls use the configured Console origin. Only the debug event uses the trigger path. No access token or console cookie is sent to the trigger. |
 
@@ -64,12 +67,10 @@ Confirm the network rules in a private staging environment. Test a controlled de
 
 ## Migration and rollback
 
-Follow [Upgrade and recovery](recovery.md). Install 3.0.0 under a new private tool ID and reconnect each user. Never import an old session or token.
+Follow [Upgrade and recovery](recovery.md). For an in-place update from 2.x, keep the same tool ID, origin, workspace and `WEBUI_SECRET_KEY`. Verify that a valid personal connection still works and renews. Never import an old session or token.
 
 If staging fails, disable the new tool and revoke affected sessions in Dify. Local disconnect only clears the stored connection. Inspect partially saved drafts, registered providers and run history before retrying. Restoring connector code leaves those resources in place. Resume only with a reviewed version that passes staging. Keep the vulnerable 2.3.0 pre-release disabled.
 
-## Local measurements
+## Tool catalog
 
-On 2026-12-20, a Python 3.12.7 simulation held one login response for two seconds. Ten independent reads by a second connected user completed during the wait. Median latency was 16.11 ms and the slowest read took 17.96 ms. The regression test sets a one-second budget for a single independent read. Measure again against the actual installation. Record the deployment version, worker count and timing without credentials.
-
-The [catalog snapshot](../tests/webui-0.14.3.json) was generated with the [tagged WebUI conversion functions](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/tools.py#L1213-L1463) on the full profile. [Offline tests](../tests/test_schemas.py) compare the supported parameter subset and individual profiles. To refresh after a reviewed interface change, call `get_tool_specs` on a full-profile tool instance inside the target WebUI test environment. Compare the resulting JSON, byte size and exposed arguments before updating the snapshot. Repeat the model acceptance test above with a clean chat and confirm the model selects the IDs returned by the discovery methods.
+Check the [catalog snapshot](../tests/webui-0.14.3.json) with the [tagged WebUI conversion functions](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/tools.py#L1213-L1463) on the full profile. [Offline tests](../tests/test_schemas.py) compare the supported parameter subset and individual profiles. To refresh after a reviewed interface change, call `get_tool_specs` on a full-profile tool instance inside the target WebUI test environment. Compare the resulting JSON, byte size and exposed arguments before updating the snapshot. Repeat the model acceptance test above with a clean chat and confirm the model selects the IDs returned by the discovery methods.

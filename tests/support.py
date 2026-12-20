@@ -2,8 +2,7 @@
 
 import base64
 import inspect
-import tempfile
-from pathlib import Path
+import copy
 import json
 import unittest
 from unittest.mock import patch
@@ -50,13 +49,23 @@ def cookies(seq, prefix=""):
     )
 
 
+class Storage:
+    def __init__(self):
+        self.rows = {}
+
+    async def get_user_valves_by_id_and_user_id(self, tool, user):
+        return copy.deepcopy(self.rows.get((tool, user), {}))
+
+    async def update_user_valves_by_id_and_user_id(self, tool, user, values):
+        self.rows[(tool, user)] = copy.deepcopy(values)
+        return values
+
+
 class Case(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.requests = []
         self.now = NOW
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.database = Path(temp.name) / "sessions.sqlite3"
+        self.store = Storage()
         self.prompts = []
         self.email = "person@example.test"
         self.crypto = Fernet(Fernet.generate_key())
@@ -70,8 +79,7 @@ class Case(unittest.IsolatedAsyncioTestCase):
             patch.object(d, "_CA", ""),
             patch.object(d, "_clock", lambda: self.now),
             patch.object(d, "_crypto", lambda: (self.encrypt, self.decrypt)),
-            patch.object(d, "_session_file", lambda: self.database),
-            patch.object(d, "_LOGIN_AFTER", {}),
+            patch.object(d, "_store", lambda: self.store),
             patch.object(d, "_PERMISSIONS", {"read", "edit", "run", "register"}),
             patch.object(d.httpx, "Client", lambda **kw: SyncHTTP(transport=self.transport, **kw)),
             patch.object(d.httpx, "AsyncClient", lambda **kw: AsyncHTTP(transport=self.transport, **kw)),
@@ -87,20 +95,14 @@ class Case(unittest.IsolatedAsyncioTestCase):
         return json.loads(self.crypto.decrypt(blob.encode()))
 
     def save(self, uid, seq):
-        revision = uuid4().hex
-        key = TOOL, uid
-        blob = d._seal(d._tokens(cookies(seq), ORIGIN, WORKSPACE), key, revision)
-        d._store().access(key, revision=revision, blob=blob)
+        self.store.rows[(TOOL, uid)] = {"SESSION": d._seal(d._tokens(cookies(seq), ORIGIN, WORKSPACE))}
 
     def session(self, uid="person-a"):
-        key = TOOL, uid
-        revision, blob = d._store().access(key)
-        return d._open(blob, ORIGIN, WORKSPACE, key, revision)
+        return d._open(self.store.rows[(TOOL, uid)]["SESSION"], ORIGIN, WORKSPACE)
 
     async def confirm(self, event):
+        self.assertEqual(event["type"], "confirmation")
         self.prompts.append(event)
-        if event["type"] == "input":
-            return self.password if event["data"]["input"]["type"] == "password" else self.email
         return True
 
     def route(self, request):
