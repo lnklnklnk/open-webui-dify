@@ -1,11 +1,18 @@
 import inspect
 import unittest
 
-from configure import render
+from configure import ROOT, render
 from tests.support import ORIGIN, WORKSPACE
 
 
 class InstallTests(unittest.TestCase):
+    def test_license_in_source_and_rendered_tool(self):
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertTrue(license_text.startswith("MIT License\n"))
+        notice = "\n".join(f"# {line}" if line else "#" for line in license_text.splitlines())
+        self.assertIn(notice, (ROOT / "dify_workflows.py").read_text(encoding="utf-8"))
+        self.assertIn(notice, render(ORIGIN, WORKSPACE))
+
     def test_single_file_loader(self):
         source = render(ORIGIN, WORKSPACE)
         self.assertNotIn("/openapi/", source)

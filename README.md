@@ -1,5 +1,7 @@
 # Dify Workflows for Open WebUI
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Build Dify workflow drafts, create Swagger API tools and configure Agent v2 from an Open WebUI chat. Each person signs in to their own Dify account. The tool uses the Dify Console API, with no personal access token, shared administrator credentials or separate integration service.
 
 The target versions are **Open WebUI 0.14.0** and **Dify 1.21.0**. The Console API is an internal interface. Run the [staging checks](docs/verification.md) before deploying or changing either version. The offline suite simulates these interfaces.
@@ -77,3 +79,9 @@ python3 -m venv .venv
 ```
 
 The tests use synthetic IDs, an in-memory settings store and HTTPX mock transports. They need no account, token or running Dify installation.
+
+## License
+
+[MIT License](LICENSE) © 2026 Alexander Eroshkin.
+
+Both the source and rendered tool include the full license. Keep the notice when sharing either file.
