@@ -1,4 +1,4 @@
-# Dify Workflows 2.3.0 compatibility
+# Dify Workflows 2.3.1 compatibility
 
 **Live integration remains unverified.** The offline suite loads the rendered Python file and simulates WebUI settings and Dify HTTP responses. Run the [staging checks](verification.md#staging-checks) before deployment and after changing either platform. The connector uses Dify's internal Console API.
 

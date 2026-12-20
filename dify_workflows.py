@@ -1,7 +1,7 @@
 """
 title: Dify Workflows
 description: Build and test Dify workflow drafts and Agent v2 configurations with a personal Console session.
-version: 2.3.0
+version: 2.3.1
 license: MIT
 required_open_webui_version: 0.14.0
 requirements: httpx
@@ -33,6 +33,7 @@ import asyncio
 import base64
 import copy
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -57,7 +58,9 @@ _CONNECT = "Open Dify Workflows user settings and sign in to Dify again. Never s
 _RELOAD = "The draft changed. Read the current version and reconcile the edits before saving."
 _UNKNOWN = "The request may have completed. Check the draft or run history before retrying."
 _REDACTED = "[redacted]"
+_MAX_AGENT_REPLY = 65_536
 _COOKIE_KEYS = ("access_token", "refresh_token", "csrf_token")
+_FAILED_NODE_FIELDS = ("node_id", "title", "node_type", "error")
 _SENSITIVE = re.compile(
     r"(^|[_-])(password|passwd|secret|token|api[_-]?key|authorization|access[_-]?token|refresh[_-]?token|csrf[_-]?token|cookie|webhook_url|webhook_debug_url)$",
     re.I,
@@ -113,23 +116,48 @@ def _pick(data, *fields):
     return {k: data[k] for k in fields if k in data and data[k] is not None}
 
 
-def _short(value, size=4000):
+def _short(value, size=4000, *, secrets):
+    """Redact while field names and complete credentials are still available."""
+    value = _safe(value, secrets)
     raw = json.dumps(value, ensure_ascii=False)
     if len(raw) <= size:
         return value
     return {"preview": raw[:size], "truncated": True, "characters": len(raw)}
 
 
+def _secret_spans(text, secret):
+    start = text.find(secret)
+    while start >= 0:
+        yield start, start + len(secret)
+        start = text.find(secret, start + 1)
+
+
+def _safe_text(text, secrets):
+    # Match the original text. Replacing a session value first can leave part
+    # of a longer Bearer credential or a rotated token visible.
+    matches = [_secret_spans(text, s) for s in secrets if s and s in text]
+    if not matches:
+        return _CREDENTIAL.sub(_REDACTED, text)
+    matches.append(m.span() for m in _CREDENTIAL.finditer(text))
+    parts = []
+    end = 0
+    for start, stop in heapq.merge(*matches):
+        if start >= end:
+            parts.extend((text[end:start], _REDACTED))
+        end = max(end, stop)
+    return "".join(parts) + text[end:]
+
+
 def _safe(value, secrets=()):
     if isinstance(value, dict):
-        return {k: _REDACTED if _SENSITIVE.search(k) and v else _safe(v, secrets) for k, v in value.items()}
+        return {
+            _safe_text(k, secrets): _REDACTED if _SENSITIVE.search(k) and v else _safe(v, secrets)
+            for k, v in value.items()
+        }
     if isinstance(value, list):
         return [_safe(v, secrets) for v in value]
     if isinstance(value, str):
-        for secret in secrets:
-            if secret:
-                value = value.replace(secret, _REDACTED)
-        return _CREDENTIAL.sub(_REDACTED, value)
+        return _safe_text(value, secrets)
     return value
 
 
@@ -339,7 +367,7 @@ class Sessions:
             return updated
 
 
-async def _events(response, agent=False):
+async def _events(response, agent=False, *, secrets):
     """Keep only the visible response, run ID and compact diagnostics."""
     result = {}
     answer = ""
@@ -353,30 +381,38 @@ async def _events(response, agent=False):
         data = event.get("data") or {}
         kind = event.get("event")
         if kind == "error":
-            return {
-                **result,
-                "status": "failed",
-                "error": str(event.get("message") or data.get("error"))[:500],
-            }
+            error = _safe(event.get("message") or data.get("error") or "Dify reported an error.", secrets)
+            if not isinstance(error, str):
+                error = json.dumps(error, ensure_ascii=False)
+            return {**result, "status": "failed", "error": error[:500]}
         if agent:
             result.update(_pick(event, "conversation_id", "message_id"))
+            if kind == "message_replace":
+                answer = ""
             if kind in ("message", "agent_message", "message_replace"):
+                # Credentials can span events. Never display a partially buffered reply.
                 part = event.get("answer") or ""
-                answer = ((answer if kind != "message_replace" else "") + part)[:6500]
+                if answer is not None:
+                    if len(answer) + len(part) > _MAX_AGENT_REPLY:
+                        answer = None
+                    else:
+                        answer += part
             if kind == "message_end":
-                return {**result, "answer": answer, "status": "succeeded"}
+                if answer is None:
+                    answer = "[answer omitted because it was too large to redact safely]"
+                return {**result, "answer": _safe_text(answer, secrets)[:6500], "status": "succeeded"}
             continue
         if event.get("workflow_run_id"):
             result["run_id"] = event["workflow_run_id"]
         if kind == "workflow_started" and data.get("id"):
             result.setdefault("run_id", data["id"])
         if kind == "node_finished" and data.get("error"):
-            result["failed_node"] = _pick(data, "node_id", "title", "node_type", "error")
+            result["failed_node"] = _pick(data, *_FAILED_NODE_FIELDS)
         if kind in ("workflow_finished", "workflow_paused"):
             result.update(_pick(data, "status", "error", "elapsed_time", "total_steps", "total_tokens"))
             if kind == "workflow_paused":
                 result["status"] = "paused"
-            result["outputs"] = _short(data.get("outputs"))
+            result["outputs"] = _short(data.get("outputs"), secrets=secrets)
             return result
     return {**result, "status": "unknown", "error": "Stream ended early. Check history before retrying."}
 
@@ -521,7 +557,7 @@ def _tool_keys(soul):
     )
 
 
-def _trace_node(step):
+def _trace_node(step, *, secrets=()):
     """Report observed field names and tool activity, without raw request or model data."""
     row = _pick(step, "node_id", "node_type", "title", "status", "error", "elapsed_time")
     outputs = step.get("outputs")
@@ -545,12 +581,18 @@ def _trace_node(step):
             calls = []
             for entry in logs:
                 data = entry.get("data") if isinstance(entry, dict) else None
-                if not isinstance(data, dict) or not data.get("tool_name"):
+                name = data.get("tool_name") if isinstance(data, dict) else None
+                if not isinstance(name, str) or not name:
                     continue
-                calls.append({"name": str(data["tool_name"])[:128], "status": str(entry.get("status") or "unknown")[:32]})
-            row["tool_activity"] = calls[:20]
-            if len(calls) > 20:
-                row["tool_activity_truncated"] = True
+                if len(calls) == 20:
+                    row["tool_activity_truncated"] = True
+                    break
+                status = entry.get("status") or "unknown"
+                calls.append({
+                    "name": _safe_text(name, secrets)[:128],
+                    "status": _safe_text(status, secrets)[:32] if isinstance(status, str) else "unknown",
+                })
+            row["tool_activity"] = calls
     return row
 
 
@@ -595,7 +637,7 @@ class Console:
                         code = ""
                     raise Rejected(response.status_code, code)
                 if response.headers.get("content-type", "").startswith("text/event-stream"):
-                    return await _events(response, agent)
+                    return await _events(response, agent, secrets=self.sessions.secrets)
                 await response.aread()
                 return response.json()
 
@@ -912,21 +954,21 @@ class Console:
             if len(triggers) != 1 or triggers[0]["data"]["type"] != "trigger-webhook":
                 raise Problem("Debugging requires a single webhook trigger or a Start node.")
             result = await self._debug(app_id, triggers[0], inputs)
-        return _short(
-            _pick(
-                result,
-                "run_id",
-                "workflow_run_id",
-                "status",
-                "outputs",
-                "error",
-                "failed_node",
-                "total_steps",
-                "total_tokens",
-                "elapsed_time",
-            ),
-            6800,
+        summary = _pick(
+            result,
+            "run_id",
+            "workflow_run_id",
+            "status",
+            "outputs",
+            "error",
+            "total_steps",
+            "total_tokens",
+            "elapsed_time",
         )
+        failed = result.get("failed_node")
+        if isinstance(failed, dict):
+            summary["failed_node"] = _pick(failed, *_FAILED_NODE_FIELDS)
+        return _short(summary, 6800, secrets=self.sessions.secrets)
 
     async def _debug(self, app_id, node, inputs):
         if (
@@ -978,12 +1020,13 @@ class Console:
                 ]
             }
         data = await self.request("GET", path + "/" + _uuid(run_id) + "/node-executions")
-        rows = [_trace_node(row) for row in data["data"]]
+        secrets = self.sessions.secrets
+        rows = [_trace_node(row, secrets=secrets) for row in data["data"]]
         return {
             "run_id": run_id,
             "steps": len(rows),
-            "errors": _short([r for r in rows if r.get("error")][:5]),
-            "nodes": _short(rows[:30], 5000),
+            "errors": _short([r for r in rows if r.get("error")][:5], secrets=secrets),
+            "nodes": _short(rows[:30], 5000, secrets=secrets),
         }
 
     async def _state(self, agent_id):
@@ -1023,8 +1066,8 @@ class Console:
         result = await self.request("POST", "agent/" + _uuid(agent_id) + "/composer/validate", body=body)
         return {
             "valid": not result["errors"] and result.get("result") == "success",
-            "errors": _short(result["errors"], 1200),
-            "warnings": _short(result.get("warnings", []), 900),
+            "errors": _short(result["errors"], 1200, secrets=self.sessions.secrets),
+            "warnings": _short(result.get("warnings", []), 900, secrets=self.sessions.secrets),
         }
 
     async def validate_agent(self, agent_id, system_prompt, provider, model):

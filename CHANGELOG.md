@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.1 · Unreleased
+
+### Security
+
+- Mask sensitive fields, known session values and recognized credentials before shortening workflow outputs, agent validation results, stream errors and run history. Preview lengths now describe the redacted JSON.
+- Reassemble streamed agent replies before masking so a token split between events cannot leak through the preview boundary. Replies over 65,536 characters are omitted.
+- Replace the v2.3.0 tool in Open WebUI. For a site-specific installation, regenerate the file with the updated template and your existing site settings.
+
 ## [2.3.0](https://github.com/lnklnklnk/open-webui-dify/releases/tag/v2.3.0) · 2026-12-20
 
 First tagged pre-release. Changes below are relative to the previous untagged 2.0.1 snapshot.

@@ -4,14 +4,14 @@
 
 Build Dify workflow drafts, create Swagger API tools and configure Agent v2 from an Open WebUI chat. Each person signs in to their own Dify account. The tool uses the Dify Console API, with no personal access token, shared administrator credentials or separate integration service.
 
-**[v2.3.0](https://github.com/lnklnklnk/open-webui-dify/releases/tag/v2.3.0) · Pre-release** · [Changelog](CHANGELOG.md) · [Compatibility](docs/compatibility.md) · [Staging checks](docs/verification.md#staging-checks)
+**2.3.1 · Unreleased** · [Changelog](CHANGELOG.md) · [Compatibility](docs/compatibility.md) · [Staging checks](docs/verification.md#staging-checks)
 
 > [!WARNING]
-> Use a disposable workspace and synthetic data. Long results can expose sensitive fields to the chat model when the tool shortens them. Draft runs can call external services. Live integration with Dify's internal Console API still needs verification.
+> The v2.3.0 pre-release can expose sensitive fields in shortened results. Use the corrected source on `main` and rebuild any site-specific copy. Test with synthetic data in a disposable workspace. Free text can still contain secrets, and draft runs can call external services. Live integration with Dify's internal Console API still needs verification.
 
 ## Install
 
-Download and extract the [v2.3.0 source archive](https://github.com/lnklnklnk/open-webui-dify/archive/refs/tags/v2.3.0.zip). Open the directory containing `configure.py` and `dify_workflows.py`. Check the [compatibility matrix](docs/compatibility.md) before installing.
+Download and extract the [source archive from main](https://github.com/lnklnklnk/open-webui-dify/archive/refs/heads/main.zip). Open the directory containing `configure.py` and `dify_workflows.py`. Check the [compatibility matrix](docs/compatibility.md) before installing.
 
 1. Use a trusted HTTPS Open WebUI server with native Python tools, one worker and one replica. The target WebUI versions use Python 3.11 or 3.12, Pydantic 2 and HTTPX. Set `ENABLE_VALVE_ENCRYPTION=true` and provide a stable, private `WEBUI_SECRET_KEY`. Restrict access to people authorized to edit and run Dify drafts.
 2. Choose a Dify HTTPS origin reachable **from the Open WebUI server**. Webhook debugging also needs the debug route on this origin. Identify the workspace UUID and use a Dify account with password sign-in and appropriate editor permissions.

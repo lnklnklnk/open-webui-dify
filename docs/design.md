@@ -56,6 +56,8 @@ The debug endpoint is an event delivery route outside the Console API. All manag
 
 Call `get_run_logs` with an `app_id` to list up to five recent debug runs. Include a `run_id` to inspect the step count, the first five node errors and up to thirty node summaries. Long error and node lists can be returned as truncated previews. Check Dify's run history for the full details.
 
+The connector selects the result fields and masks sensitive keys, known session values and recognized credential patterns before shortening the data. The `characters` count measures the redacted JSON. Streamed agent replies are assembled before masking because a credential can span multiple events. The tool displays up to 6,500 characters of the masked reply. If the original exceeds 65,536 characters, the tool discards it and displays an omission notice. A replacement event starts a new reply.
+
 Webhook summaries list up to 24 output field names. Agent summaries show the first twenty named tool calls and their recorded statuses. A configured tool may never run, and a missing log is inconclusive. A successful call can still contain an application-level error. Compare the workflow result with the test case.
 
 The summaries omit HTTP headers, raw webhook bodies, tool arguments, tool results and model streams. Node errors can contain sensitive text. Review them before sharing diagnostics.
