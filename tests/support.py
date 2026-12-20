@@ -1,7 +1,9 @@
 """In-memory substitutes for WebUI settings and the Dify transport."""
 
 import base64
-import copy
+import inspect
+import tempfile
+from pathlib import Path
 import json
 import unittest
 from unittest.mock import patch
@@ -48,23 +50,15 @@ def cookies(seq, prefix=""):
     )
 
 
-class Storage:
-    def __init__(self):
-        self.rows = {}
-
-    async def get_user_valves_by_id_and_user_id(self, tool, user):
-        return copy.deepcopy(self.rows.get((tool, user), {}))
-
-    async def update_user_valves_by_id_and_user_id(self, tool, user, values):
-        self.rows[(tool, user)] = copy.deepcopy(values)
-        return values
-
-
 class Case(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.requests = []
         self.now = NOW
-        self.store = Storage()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.database = Path(temp.name) / "sessions.sqlite3"
+        self.prompts = []
+        self.email = "person@example.test"
         self.crypto = Fernet(Fernet.generate_key())
         self.user = {"id": "person-a"}
         self.client = d.Tools()
@@ -76,7 +70,9 @@ class Case(unittest.IsolatedAsyncioTestCase):
             patch.object(d, "_CA", ""),
             patch.object(d, "_clock", lambda: self.now),
             patch.object(d, "_crypto", lambda: (self.encrypt, self.decrypt)),
-            patch.object(d, "_store", lambda: self.store),
+            patch.object(d, "_session_file", lambda: self.database),
+            patch.object(d, "_LOGIN_AFTER", {}),
+            patch.object(d, "_PERMISSIONS", {"read", "edit", "run", "register"}),
             patch.object(d.httpx, "Client", lambda **kw: SyncHTTP(transport=self.transport, **kw)),
             patch.object(d.httpx, "AsyncClient", lambda **kw: AsyncHTTP(transport=self.transport, **kw)),
         ]:
@@ -91,10 +87,21 @@ class Case(unittest.IsolatedAsyncioTestCase):
         return json.loads(self.crypto.decrypt(blob.encode()))
 
     def save(self, uid, seq):
-        self.store.rows[(TOOL, uid)] = {"SESSION": d._seal(d._tokens(cookies(seq), ORIGIN, WORKSPACE))}
+        revision = uuid4().hex
+        key = TOOL, uid
+        blob = d._seal(d._tokens(cookies(seq), ORIGIN, WORKSPACE), key, revision)
+        d._store().access(key, revision=revision, blob=blob)
 
     def session(self, uid="person-a"):
-        return d._open(self.store.rows[(TOOL, uid)]["SESSION"], ORIGIN, WORKSPACE)
+        key = TOOL, uid
+        revision, blob = d._store().access(key)
+        return d._open(blob, ORIGIN, WORKSPACE, key, revision)
+
+    async def confirm(self, event):
+        self.prompts.append(event)
+        if event["type"] == "input":
+            return self.password if event["data"]["input"]["type"] == "password" else self.email
+        return True
 
     def route(self, request):
         self.requests.append(request)
@@ -125,7 +132,12 @@ class Case(unittest.IsolatedAsyncioTestCase):
         raise AssertionError("Unexpected call to " + request.url.path)
 
     async def call(self, name, *args, user=None, **kw):
-        raw = await getattr(self.client, name)(*args, __id__=TOOL, __user__=user or self.user, **kw)
+        method = getattr(self.client, name)
+        params = inspect.signature(method)
+        if "details" in params.parameters and "details" not in params.bind_partial(*args, **kw).arguments:
+            kw["details"] = True
+        kw.setdefault("__event_call__", self.confirm)
+        raw = await method(*args, __id__=TOOL, __user__=user or self.user, **kw)
         self.assertNotIn(self.password, raw)
         self.assertNotIn("_fixture_", raw)
         return json.loads(raw)

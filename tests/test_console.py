@@ -25,7 +25,7 @@ def graph(agent=None, webhook=False):
     }
 
 
-class ConsoleTests(Case):
+class ConsoleFixture(Case):
     def setUp(self):
         super().setUp()
         self.draft = None
@@ -88,21 +88,32 @@ class ConsoleTests(Case):
             if method == "POST":
                 self.assertEqual(data["hash"], self.draft and self.draft["hash"])
                 self.assertNotIn("environment_variables", data)
+                self.assertNotIn("environment_variable_patch", data)
                 self.generation += 1
-                self.draft = {**data, "hash": f"h{self.generation}"}
+                if self.draft is None:
+                    self.assertNotIn("_is_collaborative", data)
+                    self.draft = {"features": data["features"], "conversation_variables": []}
+                else:
+                    self.assertTrue(data["_is_collaborative"])
+                    self.assertEqual(data["features"], {})
+                    self.assertNotIn("conversation_variables", data)
+                self.draft.update(graph=data["graph"], hash=f"h{self.generation}")
                 return ok({"result": "success", "hash": self.draft["hash"]})
             return ok(self.draft) if self.draft else ok({"code": "draft_workflow_not_exist"}, 404)
         if path == DRAFT + "/nodes/analyst/agent-composer":
-            self.assertEqual(method, "PUT")
-            self.assertEqual(data["variant"], "workflow")
-            self.assertEqual(data["save_strategy"], "node_job_only")
-            self.assertEqual(data["node_job"]["workflow_prompt"], "Review {{#entry._webhook_raw#}}")
-            self.assertEqual(
-                data["node_job"]["previous_node_output_refs"][0]["selector"], ["entry", "_webhook_raw"]
-            )
-            self.inline = data["agent_soul"]
+            if method == "PUT":
+                self.assertEqual(data["variant"], "workflow")
+                self.assertEqual(data["save_strategy"], "node_job_only")
+                self.assertEqual(data["node_job"]["workflow_prompt"], "Review {{#entry._webhook_raw#}}")
+                self.assertEqual(
+                    data["node_job"]["previous_node_output_refs"][0]["selector"], ["entry", "_webhook_raw"]
+                )
+                self.inline = data["agent_soul"]
+            else:
+                self.assertEqual(method, "GET")
             return ok(
                 {
+                    "agent_soul": self.inline,
                     "binding": {
                         "binding_type": "inline_agent",
                         "agent_id": INLINE,
@@ -144,6 +155,8 @@ class ConsoleTests(Case):
             return ok({"data": [{"node_id": "out", "status": "succeeded", "inputs": "hidden"}]})
         return super().extra(request)
 
+
+class ConsoleTests(ConsoleFixture):
     async def test_complete_roster_copy_and_webhook_debug(self):
         model = (await self.call("list_models"))["models"]
         self.assertEqual(model, [{"name": "small", "provider": PROVIDER, "mode": "chat"}])
@@ -207,6 +220,7 @@ class ConsoleTests(Case):
         binding = {"binding_type": "inline_agent", "agent_id": INLINE, "current_snapshot_id": SNAPSHOT}
         prior = (await self.call("get_agent_node", AGENT, previous))["data"]
         prior.pop("copy_from_agent_id")
+        prior.pop("copy_from_agent_hash")
         prior["agent_binding"] = binding
         self.draft = {"graph": graph(prior, webhook=True), "features": {}, "hash": "old"}
         new_node = (await self.call("get_agent_node", AGENT, requested))["data"]
@@ -221,12 +235,16 @@ class ConsoleTests(Case):
                 )
                 return ok(view)
             if request.url.path == DRAFT + "/nodes/analyst/agent-composer":
-                jobs.append(json.loads(request.content)["node_job"])
-                return ok({"binding": binding})
+                if request.method == "PUT":
+                    body = json.loads(request.content)
+                    jobs.append(body["node_job"])
+                    self.inline = body["agent_soul"]
+                return ok({"binding": binding, "agent_soul": self.inline})
             return original(request)
 
         with patch.object(self, "extra", side_effect=overlay):
-            result = await self.call("update_workflow", APP, graph(new_node, webhook=True), "old")
+            version = (await self.call("get_workflow", APP))["draft_hash"]
+            result = await self.call("update_workflow", APP, graph(new_node, webhook=True), version)
             fresh = await self.call("get_workflow", APP)
         self.assertTrue(result["complete"], result)
         self.assertEqual(jobs[0]["workflow_prompt"], requested)
@@ -265,7 +283,7 @@ class ConsoleTests(Case):
         stale = await self.call("update_workflow", APP, change, "old")
         self.assertIn("changed", stale["error"])
         self.assertEqual(self.draft, original)
-        result = await self.call("update_workflow", APP, change, "h1")
+        result = await self.call("update_workflow", APP, change, d._draft_hash(self.draft))
         self.assertTrue(result["saved"])
         self.assertEqual(self.draft["features"], original["features"])
         self.assertEqual(self.draft["conversation_variables"], original["conversation_variables"])
@@ -295,7 +313,8 @@ class ConsoleTests(Case):
         result = await self.call("get_workflow", APP)
         self.assertEqual(result["graph"]["nodes"][0]["data"]["api_key"], d._REDACTED)
         result["graph"]["nodes"][0]["data"]["title"] = "Change"
-        self.assertIn("masked", (await self.call("update_workflow", APP, result["graph"], "h1"))["error"])
+        reply = await self.call("update_workflow", APP, result["graph"], result["draft_hash"])
+        self.assertIn("masked", reply["error"])
         self.assertEqual(self.generation, 1)
 
     async def test_agent_edit_conflicts_and_resources(self):
@@ -306,7 +325,14 @@ class ConsoleTests(Case):
         self.assertTrue(all(r.method == "GET" for r in self.requests))
 
     async def test_no_agent_preview_fallback(self):
-        with patch.object(self, "extra", return_value=ok({"code": "agent_preview_unavailable"}, 403)):
+        original = self.extra
+
+        def handler(request):
+            if request.url.path.endswith("/chat-messages"):
+                return ok({"code": "agent_preview_unavailable"}, 403)
+            return original(request)
+
+        with patch.object(self, "extra", side_effect=handler):
             reply = await self.call("run_agent", AGENT, "Test")
             self.assertIn("Preview is unavailable", reply["error"])
             self.assertEqual(len([r for r in self.requests if r.method == "POST"]), 1)
@@ -352,6 +378,11 @@ class ConsoleTests(Case):
         self.events = [{"previous": True}]
         reply = await self.call("run_workflow", APP, {"new": True})
         self.assertEqual(reply["status"], "unknown")
+        self.assertEqual(reply["run_id"], RUN)
+        self.assertTrue(reply["previous_event"])
+        self.assertEqual(reply["delivery"], "not_sent")
+        self.assertEqual(reply["observed_status"], "succeeded")
+        self.assertNotIn("outputs", reply)
         self.assertEqual(self.events, [{"previous": True}])
 
     async def test_stale_draft_rejected_by_server_after_initial_check(self):
@@ -364,6 +395,6 @@ class ConsoleTests(Case):
             return original(request)
 
         with patch.object(self, "extra", side_effect=handler):
-            reply = await self.call("update_workflow", APP, graph(), "h1")
+            reply = await self.call("update_workflow", APP, graph(), d._draft_hash(self.draft))
         self.assertIn("changed", reply["error"])
         self.assertEqual(self.generation, 1)

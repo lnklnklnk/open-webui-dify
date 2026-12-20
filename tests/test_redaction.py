@@ -3,6 +3,7 @@ import unittest
 
 import dify_workflows as d
 from tests.support import AGENT, APP, DRAFT, RUN, TOOL, Case, ok, stream
+from tests.test_console import graph
 
 
 def diagnostics(length):
@@ -60,11 +61,11 @@ class RedactionTests(Case):
         # A repeated marker makes a leak detectable even if only one character survives.
         self.token = "Q" * 24
         blob = self.encrypt({**self.session(), "access_token": self.token})
-        self.store.rows[(TOOL, self.user["id"])]["SESSION"] = blob
+        d._store().access((TOOL, self.user["id"]), revision=self.session()["revision"], blob=blob)
 
     def extra(self, request):
         if request.url.path == DRAFT:
-            return ok({"hash": "h1", "graph": {"nodes": [{"data": {"type": "start"}}]}})
+            return ok({"hash": "h1", "graph": graph()})
         if request.url.path == f"/console/api/agent/{AGENT}/composer":
             return ok({
                 "agent": {"id": AGENT}, "variant": "agent_app", "agent_soul": {"model": {"model": "small"}},
@@ -163,14 +164,17 @@ class RedactionTests(Case):
 
     async def test_oversized_agent_reply_is_discarded_until_replaced(self):
         parts = [
-            {"event": "message", "answer": "original" + "界" * (d._MAX_AGENT_REPLY - 8)},
+            {"event": "message", "answer": "original" + "界" * (d._MAX_AGENT_REPLY // 2 - 8)},
+            {"event": "message", "answer": "界" * (d._MAX_AGENT_REPLY // 2)},
             {"event": "agent_message", "answer": self.token},
         ]
         end = {"event": "message_end"}
         self.response = stream(*parts, end)
         result = await self.call("run_agent", AGENT, "Test")
         self.assertIn("omitted", result["answer"])
+        self.assertTrue(result["truncated"])
         self.assertNotIn("original", result["answer"])
         self.response = stream(*parts, {"event": "message_replace", "answer": "New " + self.token}, end)
         result = await self.call("run_agent", AGENT, "Test")
         self.assertEqual(result["answer"], "New [redacted]")
+        self.assertFalse(result["truncated"])

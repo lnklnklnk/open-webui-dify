@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install test dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
+          python -m pip check
+      - name: Run offline tests including tool schema snapshots
+        run: python -m unittest discover -s tests -v
+      - name: Render the README example and load both tool files
+        run: |
+          python3 configure.py --url https://dify.example.org --workspace 00000000-0000-4000-8000-000000000001
+          python - <<'PY'
+          import runpy
+
+          template = runpy.run_path("dify_workflows.py")
+          rendered = runpy.run_path("build/dify_workflows.py")
+          template["Tools"]()
+          rendered["Tools"]()
+          assert template["_SITE"] == {}
+          assert rendered["_site"]()[:2] == ("https://dify.example.org", "00000000-0000-4000-8000-000000000001")
+          assert rendered["_PERMISSIONS"] == {"read"}
+          PY
+
+  checks:
+    name: Source and dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check distribution contents and local links
+        run: |
+          python scripts/check_distribution.py
+          python scripts/check_links.py
+      - name: Audit both hashed dependency sets
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-audit.txt
+          python -m pip check
+          python -m pip_audit --strict --disable-pip --require-hashes -r requirements-dev.txt -r requirements-audit.txt
+      - name: Record checksums of public source files
+        run: |
+          echo "Source files at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum configure.py dify_workflows.py LICENSE | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+
+  history:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan all fetched history with Gitleaks
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o gitleaks.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+          printf '[extend]\nuseDefault = true\n' > rules.toml
+          ./gitleaks git --log-opts="--all --full-history" --redact=100 --no-banner \
+            --config rules.toml --ignore-gitleaks-allow --gitleaks-ignore-path /dev/null "$GITHUB_WORKSPACE"

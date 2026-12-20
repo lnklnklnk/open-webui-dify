@@ -10,4 +10,7 @@ dist/
 *.pem
 *.key
 *.log
+*.har
+*.sqlite3*
+dify-workflows/
 .DS_Store

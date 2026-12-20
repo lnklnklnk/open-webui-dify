@@ -1,0 +1,4 @@
+# Offline tests only. Never install this into Open WebUI.
+httpx>=0.28.1,<1
+pydantic>=2.13.4,<3
+cryptography>=50

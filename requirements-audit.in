@@ -1,0 +1,2 @@
+# Security tooling runs in its own environment.
+pip-audit>=2.10.1,<3

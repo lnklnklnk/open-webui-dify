@@ -29,7 +29,7 @@ class InstallTests(unittest.TestCase):
             and callable(getattr(tool, name))
             and not inspect.isclass(getattr(tool, name))
         ]
-        self.assertEqual(len(methods), 20)
+        self.assertEqual(len(methods), 13)
         self.assertTrue(all(inspect.iscoroutinefunction(m) for m in methods))
 
     def test_site_config_rejects_credentials_and_keys(self):

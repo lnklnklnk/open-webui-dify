@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a reproducible problem with a fictional example.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. For suspected vulnerabilities or exposed credentials, follow the [security policy](https://github.com/lnklnklnk/open-webui-dify/security/policy).
+        Use invented values. Leave out credentials, cookies, session records, account details, real IDs, internal URLs, webhook URLs, graphs, raw responses, screenshots, logs and network captures.
+  - type: input
+    id: versions
+    attributes:
+      label: Connector version or commit, Open WebUI version, Dify version and Python version
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where did the problem occur?
+      options:
+        - Render or load the tool
+        - Sign in or disconnect
+        - Read or edit a draft
+        - Configure an API tool
+        - Run a test or inspect results
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal steps with fictional data
+      description: Include the enabled permission groups and the tool method, if known.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect and what happened?
+      description: Summarize the result in your own words. A status code alone is enough for an HTTP error.
+    validations:
+      required: true

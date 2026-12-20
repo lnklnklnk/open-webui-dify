@@ -1,0 +1,557 @@
+[
+  {
+    "name": "add_agent_tools",
+    "description": "Attach API tool refs or unique tool names to a standalone agent draft. Preserve existing tools. Attach them before copying the agent into a workflow with get_agent_node.",
+    "parameters": {
+      "properties": {
+        "agent_id": {
+          "description": "Standalone agent UUID from list_agents or create_agent.",
+          "type": "string"
+        },
+        "draft_hash": {
+          "description": "Current draft version for this object. Reread after changes.",
+          "type": "string"
+        },
+        "tools": {
+          "description": "Exact provider UUID:tool refs from list_api_tools.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "agent_id",
+        "draft_hash",
+        "tools"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "bind_agent",
+    "description": "Link an existing Agent v2 node to a published roster agent using the workflow draft_hash.",
+    "parameters": {
+      "properties": {
+        "app_id": {
+          "description": "Workflow UUID from list_workflows or create_workflow.",
+          "type": "string"
+        },
+        "agent_id": {
+          "description": "Standalone agent UUID from list_agents or create_agent.",
+          "type": "string"
+        },
+        "node_id": {
+          "description": "Exact node ID from get_workflow.",
+          "type": "string"
+        },
+        "task": {
+          "description": "Agent node instruction. Use {{#node_id.output#}} for upstream values.",
+          "type": "string"
+        },
+        "draft_hash": {
+          "description": "Current draft version for this object. Reread after changes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app_id",
+        "agent_id",
+        "node_id",
+        "task",
+        "draft_hash"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "connect_dify",
+    "description": "Sign in only in native WebUI dialogs. Never request credentials in chat.",
+    "parameters": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_agent",
+    "description": "Create a standalone agent draft. Configure it using update_agent.",
+    "parameters": {
+      "properties": {
+        "name": {
+          "description": "Name or search filter.",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "description": "Short text describing the new agent.",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
+          "description": "Agent role in the roster.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_api_tool",
+    "description": "Create a workspace Swagger API tool from one GET operation_id in read_api_docs. Use its docs URL, a new provider_name and optionally a short tool_name. Returns a ref for add_agent_tools. Does not run it.",
+    "parameters": {
+      "properties": {
+        "docs_url": {
+          "description": "Approved Swagger /docs or /openapi.json URL.",
+          "type": "string"
+        },
+        "operation_id": {
+          "description": "Exact GET operation_id from read_api_docs.",
+          "type": "string"
+        },
+        "provider_name": {
+          "description": "New workspace-wide provider name.",
+          "type": "string"
+        },
+        "tool_name": {
+          "default": "",
+          "description": "Unique tool name. Defaults to operation_id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "docs_url",
+        "operation_id",
+        "provider_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_workflow",
+    "description": "Create an empty Dify workflow. Read get_workflow before editing.",
+    "parameters": {
+      "properties": {
+        "name": {
+          "description": "Name or search filter.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "disconnect_dify",
+    "description": "Forget your server-side connection after confirmation. Dify revocation is separate.",
+    "parameters": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_agent",
+    "description": "Read agent metadata, API bindings and draft_hash. Request details for instructions.",
+    "parameters": {
+      "properties": {
+        "agent_id": {
+          "description": "Standalone agent UUID from list_agents or create_agent.",
+          "type": "string"
+        },
+        "details": {
+          "default": false,
+          "description": "Share content with the chat model after user consent.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_agent_node",
+    "description": "Prepare data for a new Agent v2 node. Pass it unchanged to update_workflow to copy its model, instructions and API tools. Output is text.",
+    "parameters": {
+      "properties": {
+        "agent_id": {
+          "description": "Standalone agent UUID from list_agents or create_agent.",
+          "type": "string"
+        },
+        "task": {
+          "description": "Agent node instruction. Use {{#node_id.output#}} for upstream values.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_id",
+        "task"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_run_logs",
+    "description": "List recent debug runs or inspect a run by ID. Request details for diagnostics.",
+    "parameters": {
+      "properties": {
+        "app_id": {
+          "description": "Workflow UUID from list_workflows or create_workflow.",
+          "type": "string"
+        },
+        "run_id": {
+          "default": "",
+          "description": "Workflow run UUID. Omit for recent history.",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Resume at next_offset from the same result.",
+          "type": "integer"
+        },
+        "details": {
+          "default": false,
+          "description": "Share content with the chat model after user consent.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "app_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_workflow",
+    "description": "Read the graph overview and draft_hash. Request details for a node or full graph.",
+    "parameters": {
+      "properties": {
+        "app_id": {
+          "description": "Workflow UUID from list_workflows or create_workflow.",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Resume at next_offset from the same result.",
+          "type": "integer"
+        },
+        "draft_hash": {
+          "default": "",
+          "description": "Required on later pages. Restart on conflict.",
+          "type": "string"
+        },
+        "node_id": {
+          "default": "",
+          "description": "Exact node ID from get_workflow.",
+          "type": "string"
+        },
+        "details": {
+          "default": false,
+          "description": "Share content with the chat model after user consent.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "app_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_agents",
+    "description": "Find standalone Dify agents in the roster. Each id is an agent_id.",
+    "parameters": {
+      "properties": {
+        "name": {
+          "default": "",
+          "description": "Name or search filter.",
+          "type": "string"
+        },
+        "page": {
+          "default": 1,
+          "description": "Page number starting at 1.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_api_tools",
+    "description": "List custom OpenAPI tools and their unique refs in the Dify workspace.",
+    "parameters": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_models",
+    "description": "List active Dify language models. Use the exact provider and name in agent settings.",
+    "parameters": {
+      "properties": {
+        "query": {
+          "default": "",
+          "description": "Optional model or provider filter.",
+          "type": "string"
+        },
+        "page": {
+          "default": 1,
+          "description": "Page number starting at 1.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_workflows",
+    "description": "Find workflow apps in the current workspace by name. Each id is an app_id.",
+    "parameters": {
+      "properties": {
+        "name": {
+          "default": "",
+          "description": "Name or search filter.",
+          "type": "string"
+        },
+        "page": {
+          "default": 1,
+          "description": "Page number starting at 1.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "patch_workflow",
+    "description": "Edit one node in the current draft. Preserves other nodes, connections and masked fields.",
+    "parameters": {
+      "properties": {
+        "app_id": {
+          "description": "Workflow UUID from list_workflows or create_workflow.",
+          "type": "string"
+        },
+        "node_id": {
+          "description": "Exact node ID from get_workflow.",
+          "type": "string"
+        },
+        "changes": {
+          "additionalProperties": true,
+          "description": "Merge into node.data. Arrays replace whole arrays.",
+          "type": "object"
+        },
+        "draft_hash": {
+          "description": "Current draft version for this object. Reread after changes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app_id",
+        "node_id",
+        "changes",
+        "draft_hash"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "read_api_docs",
+    "description": "Read approved GET operations and parameters from an API's Swagger /docs or /openapi.json URL.",
+    "parameters": {
+      "properties": {
+        "docs_url": {
+          "description": "Approved Swagger /docs or /openapi.json URL.",
+          "type": "string"
+        },
+        "details": {
+          "default": false,
+          "description": "Share content with the chat model after user consent.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "docs_url"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "run_agent",
+    "description": "Test the agent draft once after user confirmation. Effects are real.",
+    "parameters": {
+      "properties": {
+        "agent_id": {
+          "description": "Standalone agent UUID from list_agents or create_agent.",
+          "type": "string"
+        },
+        "query": {
+          "description": "Synthetic preview message.",
+          "type": "string"
+        },
+        "details": {
+          "default": false,
+          "description": "Share content with the chat model after user consent.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent_id",
+        "query"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "run_workflow",
+    "description": "Test once after user confirmation. Polling alone can execute a prior event. Effects are real.",
+    "parameters": {
+      "properties": {
+        "app_id": {
+          "description": "Workflow UUID from list_workflows or create_workflow.",
+          "type": "string"
+        },
+        "inputs": {
+          "additionalProperties": true,
+          "description": "Start variable values by name, or one webhook POST JSON object.",
+          "type": "object"
+        },
+        "details": {
+          "default": false,
+          "description": "Share content with the chat model after user consent.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "app_id",
+        "inputs"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "update_agent",
+    "description": "Save agent instructions or a provider and model from list_models using the latest agent draft_hash.",
+    "parameters": {
+      "properties": {
+        "agent_id": {
+          "description": "Standalone agent UUID from list_agents or create_agent.",
+          "type": "string"
+        },
+        "draft_hash": {
+          "description": "Current draft version for this object. Reread after changes.",
+          "type": "string"
+        },
+        "system_prompt": {
+          "default": "",
+          "description": "Agent instructions. Empty preserves the existing prompt.",
+          "type": "string"
+        },
+        "provider": {
+          "default": "",
+          "description": "Exact provider from list_models, paired with model.",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "description": "Exact name from list_models, paired with provider.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_id",
+        "draft_hash"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "update_workflow",
+    "description": "Replace the entire graph after user review. Omissions delete nodes. Prefer patch_workflow.",
+    "parameters": {
+      "properties": {
+        "app_id": {
+          "description": "Workflow UUID from list_workflows or create_workflow.",
+          "type": "string"
+        },
+        "graph": {
+          "additionalProperties": true,
+          "description": "Full graph with nodes and edges. A selector is [upstream_node_id, output].",
+          "type": "object"
+        },
+        "draft_hash": {
+          "description": "Current draft version for this object. Reread after changes.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app_id",
+        "graph",
+        "draft_hash"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "validate_agent",
+    "description": "Ask Dify to validate the current or proposed agent configuration without saving.",
+    "parameters": {
+      "properties": {
+        "agent_id": {
+          "description": "Standalone agent UUID from list_agents or create_agent.",
+          "type": "string"
+        },
+        "system_prompt": {
+          "default": "",
+          "description": "Agent instructions. Empty preserves the existing prompt.",
+          "type": "string"
+        },
+        "provider": {
+          "default": "",
+          "description": "Exact provider from list_models, paired with model.",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "description": "Exact name from list_models, paired with provider.",
+          "type": "string"
+        },
+        "details": {
+          "default": false,
+          "description": "Share content with the chat model after user consent.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "validate_workflow",
+    "description": "Check a full JSON graph locally without saving. Nodes need id and data.type. Edges need id, source and target.",
+    "parameters": {
+      "properties": {
+        "app_id": {
+          "description": "Workflow UUID from list_workflows or create_workflow.",
+          "type": "string"
+        },
+        "graph": {
+          "additionalProperties": true,
+          "description": "Full graph with nodes and edges. A selector is [upstream_node_id, output].",
+          "type": "object"
+        }
+      },
+      "required": [
+        "app_id",
+        "graph"
+      ],
+      "type": "object"
+    }
+  }
+]
