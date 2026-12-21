@@ -6,11 +6,6 @@ Build and test Dify workflows and agents from an Open WebUI chat. Open the resul
 
 ![Three users have separate Dify sessions in Open WebUI. A chat request creates a ticket triage workflow with a webhook, an agent, a tool and a reply.](docs/images/open-webui-dify-workflow.png)
 
-**3.0.0 · Unreleased** · [Changelog](CHANGELOG.md) · [Compatibility](docs/compatibility.md) · [Staging checks](docs/verification.md#staging-checks)
-
-> [!WARNING]
-> The v2.3.0 pre-release can expose sensitive fields in shortened results. Use a reviewed 3.0.0 source snapshot and rebuild any site-specific copy. Test with synthetic data in a disposable workspace. Free text can still contain secrets, and draft runs can call external services. Live integration with Dify's internal Console API still needs verification.
-
 ## Why this connector exists
 
 **Edit the agent itself.** I wanted to create a standalone Dify agent from scratch, change its model and instructions, attach API tools, then test a copy as an Agent v2 node in a workflow. The connector uses the same internal Console API as the Dify editor. It can save the draft, send a test event to its debug webhook and show which tools the agent called.
@@ -35,7 +30,7 @@ Suppose you register a product lookup tool and want your existing support agent 
 - Require HTTPS and WSS to WebUI and HTTPS from its server to Dify. Set `ENABLE_VALVE_ENCRYPTION=true` and a private, persistent `WEBUI_SECRET_KEY` in the WebUI server process. Disable credential, body and socket capture. Follow the [security checklist](docs/security.md) before signing in.
 - Dify must accept email and password sign-in. Select the target workspace in Dify. In the **same authenticated browser**, open `/console/api/workspaces/current/summary` on your Console API origin. Copy only the [top-level `id`](https://github.com/langgenius/dify/blob/1.21.0/api/controllers/console/workspace/workspace.py#L290-L303) UUID. If the route requires extra headers, use the Response tab of the existing summary request in Developer Tools. Never export network traffic, cookies or headers.
 - The WebUI chat model needs tool calling. Agent v2 separately needs a model available **inside Dify**. A simple Start → End test needs no Dify model.
-- Review the [release archives](https://github.com/lnklnklnk/open-webui-dify/releases) and [security policy](SECURITY.md). **3.0.0 is unreleased.** For staging from a reviewed commit, extract its source archive and open the root containing `configure.py`, `LICENSE` and `dify_workflows.py`. Check the commit, tool version header, license and [checksums](docs/verification.md#release-archive-checks). Do not deploy the old v2.3.0 pre-release.
+- Review the [security policy](SECURITY.md) and choose a commit from [`main`](https://github.com/lnklnklnk/open-webui-dify/commits/main/). Extract its source archive and open the folder containing `configure.py`, `LICENSE` and `dify_workflows.py`. Verify the commit, tool version, license and [checksums](docs/verification.md#release-archive-checks).
 
 Choose **one** installation path. Both default to read access. Personal sign-in is available in every profile.
 
